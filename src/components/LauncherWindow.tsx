@@ -48,6 +48,7 @@ import {
   type ClipboardSuggestion,
 } from "../utils/clipboardSuggestionUtils";
 import { resolveBrowserForUrl } from "../utils/browserRules";
+import { clearMemoViewMode, setMemoViewMode } from "../utils/memoUtils";
 import {
   processPastedPath as processPastedPathUtil,
   handlePaste as handlePasteUtil,
@@ -2219,6 +2220,7 @@ export function LauncherWindow({ updateInfo }: LauncherWindowProps) {
         onRequestOpenAppIndexSameName={handleRequestOpenAppIndexSameName}
         onEditMemo={() => {
           if (!contextMenu?.result.memo) return;
+          setMemoViewMode(contextMenu.result.memo.id, "edit");
           setSelectedMemo(contextMenu.result.memo);
           setMemoEditTitle(contextMenu.result.memo.title);
           setMemoEditContent(contextMenu.result.memo.content);
@@ -2237,6 +2239,7 @@ export function LauncherWindow({ updateInfo }: LauncherWindowProps) {
         }}
         onDeleteMemo={async (memoId: string) => {
           await tauriApi.deleteMemo(memoId);
+          clearMemoViewMode(memoId);
         }}
         onOpenUrl={async (url: string) => {
           await tauriApi.openUrl(url);

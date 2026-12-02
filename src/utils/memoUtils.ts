@@ -6,6 +6,61 @@ export const MEMO_DISCARD_CONFIRM_MESSAGE = "有未保存的修改，确定丢�
 /** 删除备忘录时的确认文案 */
 export const MEMO_DELETE_CONFIRM_MESSAGE = "确定要删除这条备忘录吗？";
 
+/** 每条备忘录上次打开的编辑/预览模式（localStorage） */
+export type MemoViewMode = "edit" | "preview";
+
+const MEMO_VIEW_MODE_KEY = "memo:view-modes";
+
+function readMemoViewModeMap(): Record<string, MemoViewMode> {
+  try {
+    const raw = localStorage.getItem(MEMO_VIEW_MODE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const out: Record<string, MemoViewMode> = {};
+    for (const [id, mode] of Object.entries(parsed as Record<string, unknown>)) {
+      if (mode === "edit" || mode === "preview") out[id] = mode;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeMemoViewModeMap(map: Record<string, MemoViewMode>): void {
+  try {
+    localStorage.setItem(MEMO_VIEW_MODE_KEY, JSON.stringify(map));
+  } catch {
+    // 忽略无 localStorage / 配额满
+  }
+}
+
+/** 读取某条备忘录上次模式；无记录则默认编辑 */
+export function getMemoViewMode(memoId: string): MemoViewMode {
+  if (!memoId) return "edit";
+  return readMemoViewModeMap()[memoId] ?? "edit";
+}
+
+/** 记住某条备忘录的编辑/预览模式 */
+export function setMemoViewMode(memoId: string, mode: MemoViewMode): void {
+  if (!memoId) return;
+  const map = readMemoViewModeMap();
+  if (map[memoId] === mode) return;
+  map[memoId] = mode;
+  writeMemoViewModeMap(map);
+}
+
+/** 删除备忘录时清掉对应记忆 */
+export function clearMemoViewMode(memoId: string): void {
+  if (!memoId) return;
+  const map = readMemoViewModeMap();
+  if (!(memoId in map)) return;
+  delete map[memoId];
+  writeMemoViewModeMap(map);
+}
+
 /**
  * 编辑中的标题/正文相对基线是否有未保存改动。
  * 新建时基线为空串；编辑时基线为原备忘录的 title/content。
@@ -42,6 +97,9 @@ export function getMemoContentText(
 
 /** 复制 AI 提示词成功后的短反馈文案 */
 export const MEMO_AI_PROMPT_COPIED_MESSAGE = "已复制提示词";
+
+/** 复制备忘录 .md 路径成功后的短反馈文案 */
+export const MEMO_PATH_COPIED_MESSAGE = "已复制路径";
 
 /** 拼接备忘录 Markdown 绝对路径：`{root}/{id}.md`（兼容 / 与 \） */
 export function joinMemoMdPath(root: string, memoId: string): string {

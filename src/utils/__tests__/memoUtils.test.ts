@@ -1,12 +1,15 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import {
   buildMemoFileAiPrompt,
   buildMemosRootAiPrompt,
+  clearMemoViewMode,
   getMemoPrimaryCopyText,
   getMemoTitleText,
   getMemoContentText,
+  getMemoViewMode,
   isMemoEditDirty,
   joinMemoMdPath,
+  setMemoViewMode,
 } from "../memoUtils";
 
 describe("memoUtils", () => {
@@ -58,5 +61,34 @@ describe("memoUtils", () => {
     const filePrompt = buildMemoFileAiPrompt(file);
     expect(filePrompt).toContain(file);
     expect(filePrompt).toContain("请阅读这篇备忘录");
+  });
+
+  describe("memo view mode persistence", () => {
+    beforeEach(() => {
+      localStorage.clear();
+    });
+
+    it("无记录时默认 edit", () => {
+      expect(getMemoViewMode("memo-1")).toBe("edit");
+    });
+
+    it("记住并读回 preview", () => {
+      setMemoViewMode("memo-1", "preview");
+      expect(getMemoViewMode("memo-1")).toBe("preview");
+      expect(getMemoViewMode("memo-2")).toBe("edit");
+    });
+
+    it("clear 后回到默认 edit", () => {
+      setMemoViewMode("memo-1", "preview");
+      clearMemoViewMode("memo-1");
+      expect(getMemoViewMode("memo-1")).toBe("edit");
+    });
+
+    it("损坏的 JSON 时安全回退", () => {
+      localStorage.setItem("memo:view-modes", "{not-json");
+      expect(getMemoViewMode("memo-1")).toBe("edit");
+      setMemoViewMode("memo-1", "preview");
+      expect(getMemoViewMode("memo-1")).toBe("preview");
+    });
   });
 });

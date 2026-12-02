@@ -13,11 +13,15 @@ import {
 import {
   buildMemoFileAiPrompt,
   buildMemosRootAiPrompt,
+  clearMemoViewMode,
   getMemoPrimaryCopyText,
+  getMemoViewMode,
   joinMemoMdPath,
   MEMO_AI_PROMPT_COPIED_MESSAGE,
   MEMO_DELETE_CONFIRM_MESSAGE,
   MEMO_DISCARD_CONFIRM_MESSAGE,
+  MEMO_PATH_COPIED_MESSAGE,
+  setMemoViewMode,
 } from "../utils/memoUtils";
 import { MemoContentEditor } from "./MemoContentEditor";
 import { MemoEditFooter } from "./MemoEditFooter";
@@ -30,6 +34,7 @@ import {
   MemoListNoMatch,
 } from "./MemoListStatus";
 import { MemoMarkdown } from "./MemoMarkdown";
+import { MemoFilePathRow } from "./MemoFilePathRow";
 import { MemoModeToggle } from "./MemoModeToggle";
 
 const headerBtn =
@@ -49,6 +54,7 @@ export function MemoWindow() {
   const [listQuery, setListQuery] = useState("");
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
+  const [memosRoot, setMemosRoot] = useState<string | null>(null);
   const { showToast, askConfirm, feedbackNodes } = useMemoFeedback();
 
   const isEditingMemoRef = useRef(isEditingMemo);
@@ -175,6 +181,7 @@ export function MemoWindow() {
 
   /** 打开只读预览（列表「预览」入口） */
   const openPreview = useCallback((memo: MemoItem) => {
+    setMemoViewMode(memo.id, "preview");
     setIsMemoListMode(false);
     setSelectedMemo(memo);
     setMemoEditTitle(memo.title);
@@ -182,14 +189,27 @@ export function MemoWindow() {
     setIsEditingMemo(false);
   }, []);
 
-  /** 打开编辑（列表点击 /「编辑」） */
+  /** 打开编辑（列表「编辑」） */
   const openEdit = useCallback((memo: MemoItem) => {
+    setMemoViewMode(memo.id, "edit");
     setIsMemoListMode(false);
     setSelectedMemo(memo);
     setMemoEditTitle(memo.title);
     setMemoEditContent(memo.content);
     setIsEditingMemo(true);
   }, []);
+
+  /** 行点击：按该条上次记住的模式打开 */
+  const openMemo = useCallback(
+    (memo: MemoItem) => {
+      if (getMemoViewMode(memo.id) === "preview") {
+        openPreview(memo);
+      } else {
+        openEdit(memo);
+      }
+    },
+    [openPreview, openEdit]
+  );
 
   /** 立即保存并留在编辑态 */
   const handleSave = useCallback(async (): Promise<boolean> => {
@@ -209,6 +229,7 @@ export function MemoWindow() {
       showToast("请先输入内容", "error");
       return;
     }
+    if (selectedMemo) setMemoViewMode(selectedMemo.id, "preview");
     setIsEditingMemo(false);
   }, [
     memoEditTitle,
@@ -222,6 +243,21 @@ export function MemoWindow() {
   useEffect(() => {
     void loadMemos();
   }, [loadMemos]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void tauriApi
+      .getMemosRootPath()
+      .then((root) => {
+        if (!cancelled) setMemosRoot(root);
+      })
+      .catch((error) => {
+        console.error("加载备忘录目录失败:", error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // 关闭窗口时：先 flush，仍脏则确认
   useEffect(() => {
@@ -326,6 +362,7 @@ export function MemoWindow() {
     if (!confirmed) return;
     try {
       await tauriApi.deleteMemo(memoId);
+      clearMemoViewMode(memoId);
       await loadMemos();
       afterDelete();
     } catch (error) {
@@ -409,6 +446,7 @@ export function MemoWindow() {
                 mode={isEditingMemo ? "edit" : "preview"}
                 onEdit={() => {
                   if (!selectedMemo || isEditingMemo) return;
+                  setMemoViewMode(selectedMemo.id, "edit");
                   setMemoEditTitle(selectedMemo.title);
                   setMemoEditContent(selectedMemo.content);
                   setIsEditingMemo(true);
@@ -469,7 +507,8 @@ export function MemoWindow() {
                       key={memo.id}
                       memo={memo}
                       thumbSize={56}
-                      onOpen={() => openEdit(memo)}
+                      onOpen={() => openMemo(memo)}
+                      onEdit={() => openEdit(memo)}
                       onPreview={() => openPreview(memo)}
                       onCopyPrompt={() => copyMemoFilePrompt(memo.id)}
                       onInsert={async () => {
@@ -570,6 +609,22 @@ export function MemoWindow() {
                 </span>
                 更新于 {formatFullDateTime(selectedMemo.updated_at)}
               </p>
+              {memosRoot && (
+                <MemoFilePathRow
+                  path={joinMemoMdPath(memosRoot, selectedMemo.id)}
+                  onCopy={async () => {
+                    try {
+                      await navigator.clipboard.writeText(
+                        joinMemoMdPath(memosRoot, selectedMemo.id)
+                      );
+                      showToast(MEMO_PATH_COPIED_MESSAGE);
+                    } catch (error) {
+                      console.error("复制备忘录路径失败:", error);
+                      showToast(`复制路径失败: ${error}`, "error");
+                    }
+                  }}
+                />
+              )}
             </header>
             <div className="px-7 py-6">
               <MemoMarkdown content={selectedMemo.content} />

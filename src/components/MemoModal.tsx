@@ -11,11 +11,15 @@ import {
 import {
   buildMemoFileAiPrompt,
   buildMemosRootAiPrompt,
+  clearMemoViewMode,
   getMemoPrimaryCopyText,
+  getMemoViewMode,
   joinMemoMdPath,
   MEMO_AI_PROMPT_COPIED_MESSAGE,
   MEMO_DELETE_CONFIRM_MESSAGE,
   MEMO_DISCARD_CONFIRM_MESSAGE,
+  MEMO_PATH_COPIED_MESSAGE,
+  setMemoViewMode,
 } from "../utils/memoUtils";
 import { MemoContentEditor } from "./MemoContentEditor";
 import { MemoEditFooter } from "./MemoEditFooter";
@@ -28,6 +32,7 @@ import {
   MemoListNoMatch,
 } from "./MemoListStatus";
 import { MemoMarkdown } from "./MemoMarkdown";
+import { MemoFilePathRow } from "./MemoFilePathRow";
 import { MemoModeToggle } from "./MemoModeToggle";
 
 interface MemoModalProps {
@@ -78,6 +83,7 @@ export function MemoModal({
   const [listQuery, setListQuery] = useState("");
   const [listLoading, setListLoading] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
+  const [memosRoot, setMemosRoot] = useState<string | null>(null);
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
 
@@ -130,6 +136,22 @@ export function MemoModal({
       setListLoading(false);
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    void tauriApi
+      .getMemosRootPath()
+      .then((root) => {
+        if (!cancelled) setMemosRoot(root);
+      })
+      .catch((error) => {
+        console.error("加载备忘录目录失败:", error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, tauriApi]);
 
   useEffect(() => {
     if (!isOpen || !isListMode || memos.length > 0) return;
@@ -211,6 +233,7 @@ export function MemoModal({
 
   const openPreview = useCallback(
     (memo: MemoItem) => {
+      setMemoViewMode(memo.id, "preview");
       onSetListMode(false);
       onSetSelectedMemo(memo);
       onSetEditTitle(memo.title);
@@ -228,6 +251,7 @@ export function MemoModal({
 
   const openEdit = useCallback(
     (memo: MemoItem) => {
+      setMemoViewMode(memo.id, "edit");
       onSetListMode(false);
       onSetSelectedMemo(memo);
       onSetEditTitle(memo.title);
@@ -241,6 +265,18 @@ export function MemoModal({
       onSetEditContent,
       onSetEditing,
     ]
+  );
+
+  /** 行点击：按该条上次记住的模式打开 */
+  const openMemo = useCallback(
+    (memo: MemoItem) => {
+      if (getMemoViewMode(memo.id) === "preview") {
+        openPreview(memo);
+      } else {
+        openEdit(memo);
+      }
+    },
+    [openPreview, openEdit]
   );
 
   /** 立即保存并留在编辑态 */
@@ -261,6 +297,7 @@ export function MemoModal({
       showToast("请先输入内容", "error");
       return;
     }
+    if (selectedMemo) setMemoViewMode(selectedMemo.id, "preview");
     onSetEditing(false);
   }, [
     editTitle,
@@ -328,6 +365,7 @@ export function MemoModal({
   const handleDelete = async (memoId: string) => {
     try {
       await tauriApi.deleteMemo(memoId);
+      clearMemoViewMode(memoId);
       await onRefreshMemos();
       if (selectedMemo?.id === memoId) {
         onClose();
@@ -360,6 +398,7 @@ export function MemoModal({
     if (!memoToDelete) return;
     await confirmAndDelete(async () => {
       await tauriApi.deleteMemo(memoToDelete.id);
+      clearMemoViewMode(memoToDelete.id);
       await onRefreshMemos();
       returnToList();
     });
@@ -441,6 +480,7 @@ export function MemoModal({
                 mode={isEditing ? "edit" : "preview"}
                 onEdit={() => {
                   if (!selectedMemo || isEditing) return;
+                  setMemoViewMode(selectedMemo.id, "edit");
                   onSetEditTitle(selectedMemo.title);
                   onSetEditContent(selectedMemo.content);
                   onSetEditing(true);
@@ -500,7 +540,8 @@ export function MemoModal({
                         key={memo.id}
                         memo={memo}
                         thumbSize={52}
-                        onOpen={() => openEdit(memo)}
+                        onOpen={() => openMemo(memo)}
+                        onEdit={() => openEdit(memo)}
                         onPreview={() => openPreview(memo)}
                         onCopyPrompt={() => copyMemoFilePrompt(memo.id)}
                         onInsert={async () => {
@@ -603,6 +644,22 @@ export function MemoModal({
                   </span>
                   更新于 {formatFullDateTime(selectedMemo.updated_at)}
                 </p>
+                {memosRoot && (
+                  <MemoFilePathRow
+                    path={joinMemoMdPath(memosRoot, selectedMemo.id)}
+                    onCopy={async () => {
+                      try {
+                        await navigator.clipboard.writeText(
+                          joinMemoMdPath(memosRoot, selectedMemo.id)
+                        );
+                        showToast(MEMO_PATH_COPIED_MESSAGE);
+                      } catch (error) {
+                        console.error("复制备忘录路径失败:", error);
+                        showToast(`复制路径失败: ${error}`, "error");
+                      }
+                    }}
+                  />
+                )}
               </header>
               <div className="px-6 py-5">
                 <MemoMarkdown content={selectedMemo.content} />

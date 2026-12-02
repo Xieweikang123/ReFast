@@ -11,9 +11,11 @@ import { MemoImageThumb } from "./MemoImageThumb";
 interface MemoListItemProps {
   memo: MemoItem;
   thumbSize?: number;
-  /** 点击行 /「编辑」：直接进入编辑 */
+  /** 点击行：按上次记住的编辑/预览模式打开 */
   onOpen: () => void;
-  /** 「预览」：只读详情（Markdown + 灯箱） */
+  /** 「编辑」：强制进入编辑并记住 */
+  onEdit: () => void;
+  /** 「预览」：只读详情（Markdown + 灯箱）并记住 */
   onPreview: () => void;
   onInsert: () => void | Promise<void>;
   onCopy: () => void | Promise<void>;
@@ -45,11 +47,12 @@ function computeMenuPos(
   return { top, left };
 }
 
-/** 备忘录列表行：整行点击编辑；悬停显示「预览」「编辑」「⋯」 */
+/** 备忘录列表行：整行按记忆打开；悬停显示「预览」「编辑」「⋯」 */
 export function MemoListItem({
   memo,
   thumbSize = 56,
   onOpen,
+  onEdit,
   onPreview,
   onInsert,
   onCopy,
@@ -143,7 +146,7 @@ export function MemoListItem({
           onClick={(e) => {
             e.stopPropagation();
             closeMenu();
-            onOpen();
+            onEdit();
           }}
           className={`${menuItemClass} font-medium text-sky-600 hover:bg-sky-50`}
           title="编辑备忘录"
@@ -235,7 +238,7 @@ export function MemoListItem({
     <div
       role="button"
       tabIndex={0}
-      title="点击编辑"
+      title="点击打开"
       className="group relative flex cursor-pointer items-start gap-3.5 overflow-hidden rounded-2xl border border-slate-200/80 bg-white/95 px-4 py-3.5 shadow-[0_2px_8px_rgba(15,23,42,0.04),0_1px_0_rgba(255,255,255,0.8)_inset] outline-none transition-[border-color,background-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-sky-300/80 hover:bg-white hover:shadow-[0_12px_28px_rgba(14,165,233,0.12),0_4px_10px_rgba(15,23,42,0.06)] focus-visible:border-sky-400 focus-visible:ring-2 focus-visible:ring-sky-300/50"
       onClick={(e) => {
         const target = e.target as HTMLElement;
@@ -304,7 +307,7 @@ export function MemoListItem({
           onClick={(e) => {
             e.stopPropagation();
             closeMenu();
-            onOpen();
+            onEdit();
           }}
           className="rounded-lg border border-sky-500 bg-sky-500 px-2.5 py-1 text-[12px] font-semibold text-white shadow-[0_2px_8px_rgba(14,165,233,0.35)] transition-colors hover:border-sky-600 hover:bg-sky-600"
           title="编辑备忘录"
