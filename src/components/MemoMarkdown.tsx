@@ -14,6 +14,14 @@ import type { Components } from "react-markdown";
 import { tauriApi } from "../api/tauri";
 import { useMemoImageUrl } from "../hooks/useMemoImageUrl";
 import { isMemoLocalImageSrc } from "../utils/memoImageUtils";
+import {
+  extractMemoHeadings,
+  findMemoHeadingIdBySourceOffset,
+  getMemoHeadingOffsetTop,
+  resolveActiveMemoHeadingId,
+  scrollMemoHeadingIntoContainer,
+} from "../utils/memoPreviewUtils";
+import { MemoMiniToc } from "./MemoMiniToc";
 
 type PreviewState = {
   /** 原始 markdown src：本地相对/绝对路径，或远程 URL */
@@ -47,6 +55,39 @@ function getScrollableAncestors(el: HTMLElement | null): HTMLElement[] {
     node = node.parentElement;
   }
   return result;
+}
+
+/** 最近的 overflow 滚动容器（不要求当前已溢出） */
+function findNearestScrollParent(el: HTMLElement | null): HTMLElement | null {
+  let node: HTMLElement | null = el;
+  while (node && node !== document.documentElement) {
+    const overflowY = getComputedStyle(node).overflowY;
+    if (
+      overflowY === "auto" ||
+      overflowY === "scroll" ||
+      overflowY === "overlay"
+    ) {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function headingOffsetTops(
+  scope: HTMLElement,
+  scrollRoot: HTMLElement,
+  ids: string[]
+): Array<{ id: string; top: number }> {
+  const out: Array<{ id: string; top: number }> = [];
+  for (const id of ids) {
+    const el =
+      scope.querySelector(`[id="${CSS.escape(id)}"]`) ??
+      scope.querySelector(`#${CSS.escape(id)}`);
+    if (!(el instanceof HTMLElement)) continue;
+    out.push({ id, top: getMemoHeadingOffsetTop(scrollRoot, el) });
+  }
+  return out;
 }
 
 function captureScrollPositions(from: HTMLElement | null): SavedScroll[] {
@@ -555,8 +596,23 @@ interface MemoMarkdownProps {
 export function MemoMarkdown({ content }: MemoMarkdownProps) {
   const text = content?.trim() ? content : "(无内容)";
   const rootRef = useRef<HTMLDivElement>(null);
+  const tocBarRef = useRef<HTMLDivElement>(null);
   const savedScrollRef = useRef<SavedScroll[]>([]);
   const [preview, setPreview] = useState<PreviewState | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  /** 程序化跳转后短时忽略 spy，避免半途高亮乱跳 */
+  const ignoreSpyUntilRef = useRef(0);
+  /** 点击目录后钉住高亮：末段标题滚不到吸顶线时 spy 会误判回前面的章 */
+  const pinnedIdRef = useRef<string | null>(null);
+
+  const headings = useMemo(() => extractMemoHeadings(content), [content]);
+  const headingsRef = useRef(headings);
+  headingsRef.current = headings;
+
+  /** 吸顶目录高度，跳转/高亮都要让开 */
+  const stickyTocOffset = useCallback(() => {
+    return tocBarRef.current?.offsetHeight ?? 0;
+  }, []);
 
   const restoreScroll = useCallback(() => {
     applyScrollPositions(savedScrollRef.current);
@@ -583,11 +639,127 @@ export function MemoMarkdown({ content }: MemoMarkdownProps) {
     return () => cancelAnimationFrame(id);
   }, [preview, restoreScroll]);
 
-  // 稳定 components，避免仅因 preview 状态变化就让 ReactMarkdown 重挂载整棵树
-  const markdownComponents = useMemo<Components>(
-    () => ({
+  const updateActiveFromScroll = useCallback(() => {
+    if (Date.now() < ignoreSpyUntilRef.current) return;
+    if (pinnedIdRef.current != null) return;
+    const scope = rootRef.current;
+    if (!scope || headings.length === 0) return;
+    const scrollRoot = findNearestScrollParent(scope);
+    if (!scrollRoot) return;
+    const tops = headingOffsetTops(
+      scope,
+      scrollRoot,
+      headings.map((h) => h.id)
+    );
+    if (tops.length === 0) return;
+    const spyOffset = Math.max(16, stickyTocOffset() + 8);
+    setActiveId(
+      resolveActiveMemoHeadingId(tops, scrollRoot.scrollTop, spyOffset, {
+        scrollHeight: scrollRoot.scrollHeight,
+        clientHeight: scrollRoot.clientHeight,
+      }) ??
+        headings[0]?.id ??
+        null
+    );
+  }, [headings, stickyTocOffset]);
+
+  const releasePinnedActive = useCallback(() => {
+    if (pinnedIdRef.current == null) return;
+    pinnedIdRef.current = null;
+    updateActiveFromScroll();
+  }, [updateActiveFromScroll]);
+
+  useEffect(() => {
+    pinnedIdRef.current = null;
+  }, [text]);
+
+  useEffect(() => {
+    const scope = rootRef.current;
+    if (!scope || headings.length < 1) {
+      setActiveId(null);
+      return;
+    }
+    const scrollRoot = findNearestScrollParent(scope);
+    if (!scrollRoot) return;
+    updateActiveFromScroll();
+    const onKeyRelease = (e: KeyboardEvent) => {
+      if (
+        e.key === "ArrowUp" ||
+        e.key === "ArrowDown" ||
+        e.key === "PageUp" ||
+        e.key === "PageDown" ||
+        e.key === "Home" ||
+        e.key === "End" ||
+        e.key === " "
+      ) {
+        releasePinnedActive();
+      }
+    };
+    scrollRoot.addEventListener("scroll", updateActiveFromScroll, {
+      passive: true,
+    });
+    scrollRoot.addEventListener("wheel", releasePinnedActive, {
+      passive: true,
+    });
+    scrollRoot.addEventListener("touchmove", releasePinnedActive, {
+      passive: true,
+    });
+    scrollRoot.addEventListener("keydown", onKeyRelease);
+    window.addEventListener("resize", updateActiveFromScroll);
+    return () => {
+      scrollRoot.removeEventListener("scroll", updateActiveFromScroll);
+      scrollRoot.removeEventListener("wheel", releasePinnedActive);
+      scrollRoot.removeEventListener("touchmove", releasePinnedActive);
+      scrollRoot.removeEventListener("keydown", onKeyRelease);
+      window.removeEventListener("resize", updateActiveFromScroll);
+    };
+  }, [headings, releasePinnedActive, updateActiveFromScroll, text]);
+
+  const onSelectHeading = useCallback(
+    (id: string) => {
+      const scope = rootRef.current;
+      if (!scope) return;
+      const el =
+        scope.querySelector(`[id="${CSS.escape(id)}"]`) ??
+        scope.querySelector(`#${CSS.escape(id)}`);
+      if (!(el instanceof HTMLElement)) return;
+      const scrollRoot = findNearestScrollParent(scope);
+      if (!scrollRoot) return;
+      pinnedIdRef.current = id;
+      ignoreSpyUntilRef.current = Date.now() + 300;
+      const jumpOffset = Math.max(12, stickyTocOffset() + 10);
+      scrollMemoHeadingIntoContainer(scrollRoot, el, jumpOffset, 160);
+      setActiveId(id);
+    },
+    [stickyTocOffset]
+  );
+
+  // 用 hast 源码 offset 绑定 id，避免 StrictMode 双调用把顺序 id 吃光
+  const markdownComponents = useMemo<Components>(() => {
+    const idFor = (node: { position?: { start?: { offset?: number | null } } } | undefined) =>
+      findMemoHeadingIdBySourceOffset(
+        headingsRef.current,
+        node?.position?.start?.offset ?? undefined
+      );
+    const headingClass = "scroll-mt-3 font-bold tracking-tight text-slate-900";
+    return {
       img: (props) => (
         <MemoLocalImage {...props} onOpenPreview={openPreview} />
+      ),
+      h1: ({ node, children }) => (
+        <h1 id={idFor(node)} className={`text-[1.5rem] ${headingClass}`}>
+          {children}
+        </h1>
+      ),
+      h2: ({ node, children }) => (
+        <h2 id={idFor(node)} className={`text-[1.25rem] ${headingClass}`}>
+          {children}
+        </h2>
+      ),
+      h3: ({ node, children }) => (
+        <h3 id={idFor(node)} className={`text-[1.1rem] ${headingClass}`}>
+          {children}
+        </h3>
       ),
       p: ({ children }) => (
         <p className="mb-2 whitespace-pre-wrap leading-relaxed">{children}</p>
@@ -602,19 +774,37 @@ export function MemoMarkdown({ content }: MemoMarkdownProps) {
           {children}
         </a>
       ),
-    }),
-    [openPreview]
-  );
+    };
+  }, [openPreview]);
 
-  return (
+  const body = (
     <div
       ref={rootRef}
-      className="prose prose-sm max-w-none break-words text-[15px] leading-[1.8] text-slate-700 prose-p:my-3 prose-img:my-4 prose-headings:font-bold prose-headings:tracking-tight prose-headings:text-slate-900 prose-a:text-sky-600 prose-li:my-1"
+      className="prose prose-sm min-w-0 max-w-none flex-1 break-words text-[15px] leading-[1.8] text-slate-700 prose-p:my-3 prose-img:my-4 prose-headings:font-bold prose-headings:tracking-tight prose-headings:text-slate-900 prose-a:text-sky-600 prose-li:my-1"
     >
       <ReactMarkdown components={markdownComponents}>{text}</ReactMarkdown>
       {preview && (
         <MemoImageLightbox preview={preview} onClose={closePreview} />
       )}
+    </div>
+  );
+
+  if (headings.length < 1) return body;
+
+  return (
+    <div className="flex flex-col gap-2">
+      {/* sticky：预览页滚动时目录仍留在顶部；需祖先无 overflow:hidden */}
+      <div
+        ref={tocBarRef}
+        className="sticky top-0 z-10 -mx-1 bg-white/95 px-1 py-2 backdrop-blur-sm"
+      >
+        <MemoMiniToc
+          headings={headings}
+          activeId={activeId}
+          onSelect={onSelectHeading}
+        />
+      </div>
+      {body}
     </div>
   );
 }

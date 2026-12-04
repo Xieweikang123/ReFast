@@ -7,6 +7,10 @@ import {
   removeMemoImageRef,
   hasMemoSubstance,
   filterMemosByQuery,
+  extractMemoHeadings,
+  matchEditorHeadingElements,
+  slugifyMemoHeading,
+  resolveActiveMemoHeadingId,
 } from "../memoPreviewUtils";
 
 describe("memoPreviewUtils", () => {
@@ -75,5 +79,99 @@ describe("memoPreviewUtils", () => {
       "仅有正文 Hello",
     ]);
     expect(filterMemosByQuery(memos, "不存在")).toEqual([]);
+  });
+
+  it("extractMemoHeadings：空文与无标题", () => {
+    expect(extractMemoHeadings("")).toEqual([]);
+    expect(extractMemoHeadings("只有正文\n没有标题")).toEqual([]);
+  });
+
+  it("extractMemoHeadings：h1–h3 与重复标题去重", () => {
+    const md = `# 一\n\n正文\n\n## 二\n\n### 三\n\n## 二\n`;
+    expect(extractMemoHeadings(md)).toEqual([
+      { id: "一", level: 1, text: "一", sourceOffset: 0 },
+      { id: "二", level: 2, text: "二", sourceOffset: 9 },
+      { id: "三", level: 3, text: "三", sourceOffset: 15 },
+      { id: "二-2", level: 2, text: "二", sourceOffset: 22 },
+    ]);
+  });
+
+  it("extractMemoHeadings：sourceOffset 与行起始对齐", () => {
+    const md = "前言\n\n# 先处置\n\n## 大屏问题:\n";
+    const hs = extractMemoHeadings(md);
+    expect(hs.map((h) => h.sourceOffset)).toEqual([
+      md.indexOf("# 先处置"),
+      md.indexOf("## 大屏问题:"),
+    ]);
+  });
+
+  it("extractMemoHeadings：跳过代码围栏内的 #", () => {
+    const md = "# 真\n```\n# 假\n```\n## 也真\n";
+    expect(extractMemoHeadings(md).map((h) => h.text)).toEqual(["真", "也真"]);
+  });
+
+  it("extractMemoHeadings：# 后无空格不认", () => {
+    expect(extractMemoHeadings("#待处置\n# 先处置").map((h) => h.text)).toEqual([
+      "先处置",
+    ]);
+  });
+
+  it("slugifyMemoHeading 英文与空串", () => {
+    expect(slugifyMemoHeading("Hello World")).toBe("hello-world");
+    expect(slugifyMemoHeading("!!!")).toBe("section");
+  });
+
+  it("resolveActiveMemoHeadingId 按滚动位置取当前章", () => {
+    const els = [
+      { id: "a", top: 0 },
+      { id: "b", top: 200 },
+      { id: "c", top: 400 },
+    ];
+    expect(resolveActiveMemoHeadingId(els, 0, 16)).toBe("a");
+    expect(resolveActiveMemoHeadingId(els, 190, 16)).toBe("b");
+    expect(resolveActiveMemoHeadingId(els, 400, 16)).toBe("c");
+    expect(resolveActiveMemoHeadingId([], 0)).toBeNull();
+  });
+
+  it("resolveActiveMemoHeadingId 贴底时取最后一章", () => {
+    const els = [
+      { id: "a", top: 0 },
+      { id: "b", top: 200 },
+      { id: "c", top: 800 },
+    ];
+    expect(
+      resolveActiveMemoHeadingId(els, 500, 16, {
+        scrollHeight: 1000,
+        clientHeight: 500,
+      })
+    ).toBe("c");
+  });
+
+  it("matchEditorHeadingElements 按顺序匹配 # 行", () => {
+    const root = document.createElement("div");
+    root.innerHTML = [
+      "<div># 一</div>",
+      "<div>正文</div>",
+      "<div>## 二</div>",
+      "<div>### 三</div>",
+    ].join("");
+    const headings = extractMemoHeadings("# 一\n\n正文\n\n## 二\n\n### 三\n");
+    const matched = matchEditorHeadingElements(root, headings);
+    expect(matched.map((m) => m.id)).toEqual(["一", "二", "三"]);
+    expect(matched[0].el.textContent).toBe("# 一");
+  });
+
+  it("matchEditorHeadingElements 跳过对不上的伪标题行", () => {
+    const root = document.createElement("div");
+    root.innerHTML = [
+      "<div># 真</div>",
+      "<div># 假</div>",
+      "<div>## 也真</div>",
+    ].join("");
+    // extract 在围栏内会丢掉「假」；编辑区是扁平 div，靠文本对齐跳过
+    const headings = extractMemoHeadings("# 真\n```\n# 假\n```\n## 也真\n");
+    const matched = matchEditorHeadingElements(root, headings);
+    expect(matched.map((m) => m.id)).toEqual(["真", "也真"]);
+    expect(matched[1].el.textContent).toBe("## 也真");
   });
 });

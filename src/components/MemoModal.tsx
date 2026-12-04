@@ -3,6 +3,7 @@ import type { MemoItem } from "../types";
 import { tauriApi } from "../api/tauri";
 import { useMemoAutosave } from "../hooks/useMemoAutosave";
 import { useMemoFeedback } from "../hooks/useMemoFeedback";
+import { useMemoListScrollRestore } from "../hooks/useMemoListScrollRestore";
 import { formatFullDateTime } from "../utils/dateUtils";
 import {
   filterMemosByQuery,
@@ -11,7 +12,6 @@ import {
 import {
   buildMemoFileAiPrompt,
   buildMemosRootAiPrompt,
-  clearMemoViewMode,
   getMemoPrimaryCopyText,
   getMemoViewMode,
   joinMemoMdPath,
@@ -84,6 +84,8 @@ export function MemoModal({
   const [listLoading, setListLoading] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [memosRoot, setMemosRoot] = useState<string | null>(null);
+  const { scrollContainerRef, captureListScroll, markRestoreListScroll } =
+    useMemoListScrollRestore(isListMode);
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
 
@@ -211,12 +213,14 @@ export function MemoModal({
 
   /** 退出编辑回到列表（丢弃本地编辑态） */
   const returnToList = useCallback(() => {
+    markRestoreListScroll();
     onSetListMode(true);
     onSetSelectedMemo(null);
     onSetEditTitle("");
     onSetEditContent("");
     onSetEditing(false);
   }, [
+    markRestoreListScroll,
     onSetListMode,
     onSetSelectedMemo,
     onSetEditTitle,
@@ -233,7 +237,8 @@ export function MemoModal({
 
   const openPreview = useCallback(
     (memo: MemoItem) => {
-      setMemoViewMode(memo.id, "preview");
+      captureListScroll();
+      setMemoViewMode("preview");
       onSetListMode(false);
       onSetSelectedMemo(memo);
       onSetEditTitle(memo.title);
@@ -241,6 +246,7 @@ export function MemoModal({
       onSetEditing(false);
     },
     [
+      captureListScroll,
       onSetListMode,
       onSetSelectedMemo,
       onSetEditTitle,
@@ -251,7 +257,8 @@ export function MemoModal({
 
   const openEdit = useCallback(
     (memo: MemoItem) => {
-      setMemoViewMode(memo.id, "edit");
+      captureListScroll();
+      setMemoViewMode("edit");
       onSetListMode(false);
       onSetSelectedMemo(memo);
       onSetEditTitle(memo.title);
@@ -259,6 +266,7 @@ export function MemoModal({
       onSetEditing(true);
     },
     [
+      captureListScroll,
       onSetListMode,
       onSetSelectedMemo,
       onSetEditTitle,
@@ -267,10 +275,10 @@ export function MemoModal({
     ]
   );
 
-  /** 行点击：按该条上次记住的模式打开 */
+  /** 行点击：按全局上次记住的模式打开 */
   const openMemo = useCallback(
     (memo: MemoItem) => {
-      if (getMemoViewMode(memo.id) === "preview") {
+      if (getMemoViewMode() === "preview") {
         openPreview(memo);
       } else {
         openEdit(memo);
@@ -297,7 +305,7 @@ export function MemoModal({
       showToast("请先输入内容", "error");
       return;
     }
-    if (selectedMemo) setMemoViewMode(selectedMemo.id, "preview");
+    setMemoViewMode("preview");
     onSetEditing(false);
   }, [
     editTitle,
@@ -365,7 +373,6 @@ export function MemoModal({
   const handleDelete = async (memoId: string) => {
     try {
       await tauriApi.deleteMemo(memoId);
-      clearMemoViewMode(memoId);
       await onRefreshMemos();
       if (selectedMemo?.id === memoId) {
         onClose();
@@ -398,7 +405,6 @@ export function MemoModal({
     if (!memoToDelete) return;
     await confirmAndDelete(async () => {
       await tauriApi.deleteMemo(memoToDelete.id);
-      clearMemoViewMode(memoToDelete.id);
       await onRefreshMemos();
       returnToList();
     });
@@ -463,6 +469,7 @@ export function MemoModal({
                 <button
                   type="button"
                   onClick={() => {
+                    captureListScroll();
                     onSetListMode(false);
                     onSetSelectedMemo(null);
                     onSetEditTitle("");
@@ -480,7 +487,7 @@ export function MemoModal({
                 mode={isEditing ? "edit" : "preview"}
                 onEdit={() => {
                   if (!selectedMemo || isEditing) return;
-                  setMemoViewMode(selectedMemo.id, "edit");
+                  setMemoViewMode("edit");
                   onSetEditTitle(selectedMemo.title);
                   onSetEditContent(selectedMemo.content);
                   onSetEditing(true);
@@ -499,6 +506,7 @@ export function MemoModal({
         </div>
 
         <div
+          ref={scrollContainerRef}
           className={`relative flex-1 p-5 ${
             isEditing
               ? "flex min-h-0 flex-col overflow-hidden"
@@ -615,14 +623,6 @@ export function MemoModal({
                 />
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-2">
-                <div className="flex shrink-0 items-baseline justify-between gap-3 px-0.5">
-                  <span className="text-[11px] font-semibold tracking-[0.14em] text-slate-400">
-                    正文
-                  </span>
-                  <span className="text-[12px] text-slate-400">
-                    粘贴图片即显 · Ctrl+S 保存
-                  </span>
-                </div>
                 <MemoContentEditor
                   value={editContent}
                   onChange={onSetEditContent}
@@ -632,7 +632,7 @@ export function MemoModal({
               </div>
             </div>
           ) : selectedMemo ? (
-            <article className="overflow-hidden rounded-[1.35rem] border border-slate-200/70 bg-white shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_12px_40px_rgba(15,23,42,0.06)]">
+            <article className="rounded-[1.35rem] border border-slate-200/70 bg-white shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_12px_40px_rgba(15,23,42,0.06)]">
               <header className="border-b border-slate-100 px-6 pb-5 pt-6">
                 <h3 className="text-[1.5rem] font-bold leading-snug tracking-tight text-slate-900">
                   {selectedMemo.title || "(无标题)"}

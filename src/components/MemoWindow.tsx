@@ -4,6 +4,7 @@ import { tauriApi } from "../api/tauri";
 import type { MemoItem } from "../types";
 import { useMemoAutosave } from "../hooks/useMemoAutosave";
 import { useMemoFeedback } from "../hooks/useMemoFeedback";
+import { useMemoListScrollRestore } from "../hooks/useMemoListScrollRestore";
 import { useWindowClose } from "../hooks/useWindowClose";
 import { formatFullDateTime } from "../utils/dateUtils";
 import {
@@ -13,7 +14,6 @@ import {
 import {
   buildMemoFileAiPrompt,
   buildMemosRootAiPrompt,
-  clearMemoViewMode,
   getMemoPrimaryCopyText,
   getMemoViewMode,
   joinMemoMdPath,
@@ -21,7 +21,9 @@ import {
   MEMO_DELETE_CONFIRM_MESSAGE,
   MEMO_DISCARD_CONFIRM_MESSAGE,
   MEMO_PATH_COPIED_MESSAGE,
+  readMemoWindowRoute,
   setMemoViewMode,
+  writeMemoWindowRoute,
 } from "../utils/memoUtils";
 import { MemoContentEditor } from "./MemoContentEditor";
 import { MemoEditFooter } from "./MemoEditFooter";
@@ -56,9 +58,12 @@ export function MemoWindow() {
   const [listError, setListError] = useState<string | null>(null);
   const [memosRoot, setMemosRoot] = useState<string | null>(null);
   const { showToast, askConfirm, feedbackNodes } = useMemoFeedback();
+  const { scrollContainerRef, captureListScroll, markRestoreListScroll } =
+    useMemoListScrollRestore(isMemoListMode);
 
   const isEditingMemoRef = useRef(isEditingMemo);
   const askConfirmRef = useRef(askConfirm);
+  const didRestoreRouteRef = useRef(false);
   isEditingMemoRef.current = isEditingMemo;
   askConfirmRef.current = askConfirm;
 
@@ -165,12 +170,13 @@ export function MemoWindow() {
 
   /** 退出编辑回到列表（丢弃本地编辑态） */
   const returnToList = useCallback(() => {
+    markRestoreListScroll();
     setIsMemoListMode(true);
     setSelectedMemo(null);
     setMemoEditTitle("");
     setMemoEditContent("");
     setIsEditingMemo(false);
-  }, []);
+  }, [markRestoreListScroll]);
 
   /** 离开编辑：先 flush 有实质内容的改动，再对仍脏的空草稿确认 */
   const leaveEditToList = useCallback(async () => {
@@ -180,29 +186,37 @@ export function MemoWindow() {
   }, [flushOnExit, confirmDiscardIfDirty, returnToList]);
 
   /** 打开只读预览（列表「预览」入口） */
-  const openPreview = useCallback((memo: MemoItem) => {
-    setMemoViewMode(memo.id, "preview");
-    setIsMemoListMode(false);
-    setSelectedMemo(memo);
-    setMemoEditTitle(memo.title);
-    setMemoEditContent(memo.content);
-    setIsEditingMemo(false);
-  }, []);
+  const openPreview = useCallback(
+    (memo: MemoItem) => {
+      captureListScroll();
+      setMemoViewMode("preview");
+      setIsMemoListMode(false);
+      setSelectedMemo(memo);
+      setMemoEditTitle(memo.title);
+      setMemoEditContent(memo.content);
+      setIsEditingMemo(false);
+    },
+    [captureListScroll]
+  );
 
   /** 打开编辑（列表「编辑」） */
-  const openEdit = useCallback((memo: MemoItem) => {
-    setMemoViewMode(memo.id, "edit");
-    setIsMemoListMode(false);
-    setSelectedMemo(memo);
-    setMemoEditTitle(memo.title);
-    setMemoEditContent(memo.content);
-    setIsEditingMemo(true);
-  }, []);
+  const openEdit = useCallback(
+    (memo: MemoItem) => {
+      captureListScroll();
+      setMemoViewMode("edit");
+      setIsMemoListMode(false);
+      setSelectedMemo(memo);
+      setMemoEditTitle(memo.title);
+      setMemoEditContent(memo.content);
+      setIsEditingMemo(true);
+    },
+    [captureListScroll]
+  );
 
-  /** 行点击：按该条上次记住的模式打开 */
+  /** 行点击：按全局上次记住的模式打开 */
   const openMemo = useCallback(
     (memo: MemoItem) => {
-      if (getMemoViewMode(memo.id) === "preview") {
+      if (getMemoViewMode() === "preview") {
         openPreview(memo);
       } else {
         openEdit(memo);
@@ -229,7 +243,7 @@ export function MemoWindow() {
       showToast("请先输入内容", "error");
       return;
     }
-    if (selectedMemo) setMemoViewMode(selectedMemo.id, "preview");
+    setMemoViewMode("preview");
     setIsEditingMemo(false);
   }, [
     memoEditTitle,
@@ -243,6 +257,58 @@ export function MemoWindow() {
   useEffect(() => {
     void loadMemos();
   }, [loadMemos]);
+
+  /** 首次列表加载完成后，按 session 恢复详情/新建（避免刷新掉回列表） */
+  useEffect(() => {
+    if (listLoading || didRestoreRouteRef.current) return;
+    didRestoreRouteRef.current = true;
+    const route = readMemoWindowRoute();
+    if (route.view === "list") return;
+    if (route.view === "new") {
+      setIsMemoListMode(false);
+      setSelectedMemo(null);
+      setMemoEditTitle("");
+      setMemoEditContent("");
+      setIsEditingMemo(true);
+      writeMemoWindowRoute({ view: "new" });
+      return;
+    }
+    const memo = memos.find((m) => m.id === route.memoId);
+    if (!memo) {
+      writeMemoWindowRoute({ view: "list" });
+      return;
+    }
+    setMemoViewMode(route.mode);
+    setIsMemoListMode(false);
+    setSelectedMemo(memo);
+    setMemoEditTitle(memo.title);
+    setMemoEditContent(memo.content);
+    setIsEditingMemo(route.mode === "edit");
+    // 立刻写回，避免紧随其后的 write effect 用旧 list 态盖掉 session
+    writeMemoWindowRoute({
+      view: "detail",
+      memoId: memo.id,
+      mode: route.mode,
+    });
+  }, [listLoading, memos]);
+
+  /** 导航变化后写入 session，供刷新恢复（须在 restore 之后，以免开机写成 list） */
+  useEffect(() => {
+    if (!didRestoreRouteRef.current) return;
+    if (isMemoListMode) {
+      writeMemoWindowRoute({ view: "list" });
+      return;
+    }
+    if (!selectedMemo) {
+      writeMemoWindowRoute({ view: "new" });
+      return;
+    }
+    writeMemoWindowRoute({
+      view: "detail",
+      memoId: selectedMemo.id,
+      mode: isEditingMemo ? "edit" : "preview",
+    });
+  }, [isMemoListMode, selectedMemo, isEditingMemo]);
 
   useEffect(() => {
     let cancelled = false;
@@ -329,6 +395,7 @@ export function MemoWindow() {
   };
 
   const startNewMemo = () => {
+    captureListScroll();
     setIsMemoListMode(false);
     setSelectedMemo(null);
     setMemoEditTitle("");
@@ -362,7 +429,6 @@ export function MemoWindow() {
     if (!confirmed) return;
     try {
       await tauriApi.deleteMemo(memoId);
-      clearMemoViewMode(memoId);
       await loadMemos();
       afterDelete();
     } catch (error) {
@@ -446,7 +512,7 @@ export function MemoWindow() {
                 mode={isEditingMemo ? "edit" : "preview"}
                 onEdit={() => {
                   if (!selectedMemo || isEditingMemo) return;
-                  setMemoViewMode(selectedMemo.id, "edit");
+                  setMemoViewMode("edit");
                   setMemoEditTitle(selectedMemo.title);
                   setMemoEditContent(selectedMemo.content);
                   setIsEditingMemo(true);
@@ -466,6 +532,7 @@ export function MemoWindow() {
       </div>
 
       <div
+        ref={scrollContainerRef}
         className={`min-h-0 flex-1 ${
           isEditingMemo
             ? "flex flex-col overflow-hidden"
@@ -580,14 +647,6 @@ export function MemoWindow() {
               />
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-2">
-              <div className="flex shrink-0 items-baseline justify-between gap-3 px-0.5">
-                <span className="text-[11px] font-semibold tracking-[0.14em] text-slate-400">
-                  正文
-                </span>
-                <span className="text-[12px] text-slate-400">
-                  粘贴图片即显 · Ctrl+S 保存
-                </span>
-              </div>
               <MemoContentEditor
                 value={memoEditContent}
                 onChange={setMemoEditContent}
@@ -597,7 +656,7 @@ export function MemoWindow() {
             </div>
           </div>
         ) : selectedMemo ? (
-          <article className="overflow-hidden rounded-[1.35rem] border border-slate-200/70 bg-white shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_12px_40px_rgba(15,23,42,0.06)]">
+          <article className="rounded-[1.35rem] border border-slate-200/70 bg-white shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_12px_40px_rgba(15,23,42,0.06)]">
             <header className="border-b border-slate-100 px-7 pb-5 pt-7">
               <h3 className="text-[1.65rem] font-bold leading-snug tracking-tight text-slate-900">
                 {selectedMemo.title || "(无标题)"}

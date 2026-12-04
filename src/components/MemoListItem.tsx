@@ -11,7 +11,7 @@ import { MemoImageThumb } from "./MemoImageThumb";
 interface MemoListItemProps {
   memo: MemoItem;
   thumbSize?: number;
-  /** 点击行：按上次记住的编辑/预览模式打开 */
+  /** 点击行：按全局上次记住的编辑/预览模式打开 */
   onOpen: () => void;
   /** 「编辑」：强制进入编辑并记住 */
   onEdit: () => void;

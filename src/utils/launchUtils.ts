@@ -633,7 +633,7 @@ export async function handleLaunch(options: LaunchOptions): Promise<void> {
     } else if (result.type === "memo" && result.memo) {
       // Shift+Enter / 显式编辑：直接进入编辑；默认回车/单击：快速复制标题（空则正文）后关闭
       if (openMemoEdit) {
-        setMemoViewMode(result.memo.id, "edit");
+        setMemoViewMode("edit");
         setIsMemoListMode(false);
         setSelectedMemo(result.memo);
         setMemoEditTitle(result.memo.title);
@@ -645,7 +645,7 @@ export async function handleLaunch(options: LaunchOptions): Promise<void> {
 
       const text = getMemoPrimaryCopyText(result.memo);
       if (!text) {
-        setMemoViewMode(result.memo.id, "edit");
+        setMemoViewMode("edit");
         setIsMemoListMode(false);
         setSelectedMemo(result.memo);
         setMemoEditTitle(result.memo.title);

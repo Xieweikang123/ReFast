@@ -6,59 +6,92 @@ export const MEMO_DISCARD_CONFIRM_MESSAGE = "有未保存的修改，确定丢�
 /** 删除备忘录时的确认文案 */
 export const MEMO_DELETE_CONFIRM_MESSAGE = "确定要删除这条备忘录吗？";
 
-/** 每条备忘录上次打开的编辑/预览模式（localStorage） */
+/** 全局：上次打开备忘录用的编辑/预览模式（localStorage） */
 export type MemoViewMode = "edit" | "preview";
 
-const MEMO_VIEW_MODE_KEY = "memo:view-modes";
+const MEMO_VIEW_MODE_KEY = "memo:view-mode";
+/** 旧版按条记忆的 key，读到后清掉 */
+const LEGACY_MEMO_VIEW_MODES_KEY = "memo:view-modes";
 
-function readMemoViewModeMap(): Record<string, MemoViewMode> {
+function clearLegacyMemoViewModes(): void {
   try {
-    const raw = localStorage.getItem(MEMO_VIEW_MODE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return {};
+    if (localStorage.getItem(LEGACY_MEMO_VIEW_MODES_KEY) != null) {
+      localStorage.removeItem(LEGACY_MEMO_VIEW_MODES_KEY);
     }
-    const out: Record<string, MemoViewMode> = {};
-    for (const [id, mode] of Object.entries(parsed as Record<string, unknown>)) {
-      if (mode === "edit" || mode === "preview") out[id] = mode;
-    }
-    return out;
   } catch {
-    return {};
+    // ignore
   }
 }
 
-function writeMemoViewModeMap(map: Record<string, MemoViewMode>): void {
+/** 读取全局上次模式；无记录则默认编辑 */
+export function getMemoViewMode(): MemoViewMode {
+  clearLegacyMemoViewModes();
   try {
-    localStorage.setItem(MEMO_VIEW_MODE_KEY, JSON.stringify(map));
+    const raw = localStorage.getItem(MEMO_VIEW_MODE_KEY);
+    if (raw === "edit" || raw === "preview") return raw;
+  } catch {
+    // ignore
+  }
+  return "edit";
+}
+
+/** 记住全局编辑/预览模式 */
+export function setMemoViewMode(mode: MemoViewMode): void {
+  if (mode !== "edit" && mode !== "preview") return;
+  try {
+    clearLegacyMemoViewModes();
+    if (localStorage.getItem(MEMO_VIEW_MODE_KEY) === mode) return;
+    localStorage.setItem(MEMO_VIEW_MODE_KEY, mode);
   } catch {
     // 忽略无 localStorage / 配额满
   }
 }
 
-/** 读取某条备忘录上次模式；无记录则默认编辑 */
-export function getMemoViewMode(memoId: string): MemoViewMode {
-  if (!memoId) return "edit";
-  return readMemoViewModeMap()[memoId] ?? "edit";
+/** 备忘录独立窗口：刷新后恢复列表/详情位置（sessionStorage） */
+export type MemoWindowRoute =
+  | { view: "list" }
+  | { view: "new" }
+  | { view: "detail"; memoId: string; mode: MemoViewMode };
+
+const MEMO_WINDOW_ROUTE_KEY = "memo:window-route";
+
+/** 读取窗口路由；无效则回列表 */
+export function readMemoWindowRoute(): MemoWindowRoute {
+  try {
+    const raw = sessionStorage.getItem(MEMO_WINDOW_ROUTE_KEY);
+    if (!raw) return { view: "list" };
+    const parsed = JSON.parse(raw) as Partial<MemoWindowRoute> & {
+      memoId?: unknown;
+      mode?: unknown;
+    };
+    if (parsed?.view === "list" || parsed?.view === "new") {
+      return { view: parsed.view };
+    }
+    if (
+      parsed?.view === "detail" &&
+      typeof parsed.memoId === "string" &&
+      parsed.memoId &&
+      (parsed.mode === "edit" || parsed.mode === "preview")
+    ) {
+      return {
+        view: "detail",
+        memoId: parsed.memoId,
+        mode: parsed.mode,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { view: "list" };
 }
 
-/** 记住某条备忘录的编辑/预览模式 */
-export function setMemoViewMode(memoId: string, mode: MemoViewMode): void {
-  if (!memoId) return;
-  const map = readMemoViewModeMap();
-  if (map[memoId] === mode) return;
-  map[memoId] = mode;
-  writeMemoViewModeMap(map);
-}
-
-/** 删除备忘录时清掉对应记忆 */
-export function clearMemoViewMode(memoId: string): void {
-  if (!memoId) return;
-  const map = readMemoViewModeMap();
-  if (!(memoId in map)) return;
-  delete map[memoId];
-  writeMemoViewModeMap(map);
+/** 写入窗口路由（刷新可恢复） */
+export function writeMemoWindowRoute(route: MemoWindowRoute): void {
+  try {
+    sessionStorage.setItem(MEMO_WINDOW_ROUTE_KEY, JSON.stringify(route));
+  } catch {
+    // ignore
+  }
 }
 
 /**

@@ -2,14 +2,15 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
   buildMemoFileAiPrompt,
   buildMemosRootAiPrompt,
-  clearMemoViewMode,
   getMemoPrimaryCopyText,
   getMemoTitleText,
   getMemoContentText,
   getMemoViewMode,
   isMemoEditDirty,
   joinMemoMdPath,
+  readMemoWindowRoute,
   setMemoViewMode,
+  writeMemoWindowRoute,
 } from "../memoUtils";
 
 describe("memoUtils", () => {
@@ -69,26 +70,52 @@ describe("memoUtils", () => {
     });
 
     it("无记录时默认 edit", () => {
-      expect(getMemoViewMode("memo-1")).toBe("edit");
+      expect(getMemoViewMode()).toBe("edit");
     });
 
-    it("记住并读回 preview", () => {
-      setMemoViewMode("memo-1", "preview");
-      expect(getMemoViewMode("memo-1")).toBe("preview");
-      expect(getMemoViewMode("memo-2")).toBe("edit");
+    it("全局记住并读回 preview", () => {
+      setMemoViewMode("preview");
+      expect(getMemoViewMode()).toBe("preview");
     });
 
-    it("clear 后回到默认 edit", () => {
-      setMemoViewMode("memo-1", "preview");
-      clearMemoViewMode("memo-1");
-      expect(getMemoViewMode("memo-1")).toBe("edit");
+    it("切换回 edit", () => {
+      setMemoViewMode("preview");
+      setMemoViewMode("edit");
+      expect(getMemoViewMode()).toBe("edit");
     });
 
-    it("损坏的 JSON 时安全回退", () => {
-      localStorage.setItem("memo:view-modes", "{not-json");
-      expect(getMemoViewMode("memo-1")).toBe("edit");
-      setMemoViewMode("memo-1", "preview");
-      expect(getMemoViewMode("memo-1")).toBe("preview");
+    it("旧版按条 key 会被清掉并回退默认", () => {
+      localStorage.setItem("memo:view-modes", JSON.stringify({ a: "preview" }));
+      expect(getMemoViewMode()).toBe("edit");
+      expect(localStorage.getItem("memo:view-modes")).toBeNull();
+    });
+  });
+
+  describe("memo window route persistence", () => {
+    beforeEach(() => {
+      sessionStorage.clear();
+    });
+
+    it("无记录时为 list", () => {
+      expect(readMemoWindowRoute()).toEqual({ view: "list" });
+    });
+
+    it("读写 detail", () => {
+      writeMemoWindowRoute({
+        view: "detail",
+        memoId: "m1",
+        mode: "preview",
+      });
+      expect(readMemoWindowRoute()).toEqual({
+        view: "detail",
+        memoId: "m1",
+        mode: "preview",
+      });
+    });
+
+    it("损坏数据回退 list", () => {
+      sessionStorage.setItem("memo:window-route", "{bad");
+      expect(readMemoWindowRoute()).toEqual({ view: "list" });
     });
   });
 });

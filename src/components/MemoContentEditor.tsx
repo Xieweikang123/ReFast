@@ -1,7 +1,9 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
+  useState,
   type ClipboardEvent,
   type DragEvent,
   type FormEvent,
@@ -14,11 +16,19 @@ import {
   saveMemoImageFile,
 } from "../utils/memoImageUtils";
 import {
+  extractMemoHeadings,
+  getMemoHeadingOffsetTop,
+  matchEditorHeadingElements,
+  resolveActiveMemoHeadingId,
+  scrollMemoHeadingIntoContainer,
+} from "../utils/memoPreviewUtils";
+import {
   editorRootToMarkdown,
   extractImageSrcsFromHtml,
   insertHtmlAtSelection,
   markdownToEditorHtml,
 } from "../utils/memoWysiwygUtils";
+import { MemoMiniToc } from "./MemoMiniToc";
 
 interface MemoContentEditorProps {
   value: string;
@@ -100,6 +110,11 @@ export function MemoContentEditor({
   const mounted = useRef(false);
   /** 正在落盘外链图片时忽略 input，避免重复触发 */
   const persisting = useRef(false);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const ignoreSpyUntilRef = useRef(0);
+  /** 点击目录后钉住高亮，避免末段标题滚不到顶时被 spy 打回 */
+  const pinnedIdRef = useRef<string | null>(null);
+  const headings = useMemo(() => extractMemoHeadings(value), [value]);
 
   const emitMarkdown = useCallback(() => {
     const el = ref.current;
@@ -161,6 +176,93 @@ export function MemoContentEditor({
       return () => window.clearTimeout(t);
     }
   }, [autoFocus]);
+
+  const updateActiveFromScroll = useCallback(() => {
+    if (Date.now() < ignoreSpyUntilRef.current) return;
+    if (pinnedIdRef.current != null) return;
+    const el = ref.current;
+    if (!el || headings.length === 0) return;
+    const matched = matchEditorHeadingElements(el, headings);
+    if (matched.length === 0) return;
+    const tops = matched.map(({ id, el: headingEl }) => ({
+      id,
+      top: getMemoHeadingOffsetTop(el, headingEl),
+    }));
+    setActiveId(
+      resolveActiveMemoHeadingId(tops, el.scrollTop, 16, {
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      }) ??
+        matched[0]?.id ??
+        null
+    );
+  }, [headings]);
+
+  const releasePinnedActive = useCallback(() => {
+    if (pinnedIdRef.current == null) return;
+    pinnedIdRef.current = null;
+    updateActiveFromScroll();
+  }, [updateActiveFromScroll]);
+
+  useEffect(() => {
+    pinnedIdRef.current = null;
+  }, [value]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || headings.length < 1) {
+      setActiveId(null);
+      return;
+    }
+    updateActiveFromScroll();
+    const onKeyRelease = (e: KeyboardEvent) => {
+      if (
+        e.key === "ArrowUp" ||
+        e.key === "ArrowDown" ||
+        e.key === "PageUp" ||
+        e.key === "PageDown" ||
+        e.key === "Home" ||
+        e.key === "End" ||
+        e.key === " "
+      ) {
+        releasePinnedActive();
+      }
+    };
+    el.addEventListener("scroll", updateActiveFromScroll, { passive: true });
+    el.addEventListener("wheel", releasePinnedActive, { passive: true });
+    el.addEventListener("touchmove", releasePinnedActive, { passive: true });
+    el.addEventListener("keydown", onKeyRelease);
+    window.addEventListener("resize", updateActiveFromScroll);
+    return () => {
+      el.removeEventListener("scroll", updateActiveFromScroll);
+      el.removeEventListener("wheel", releasePinnedActive);
+      el.removeEventListener("touchmove", releasePinnedActive);
+      el.removeEventListener("keydown", onKeyRelease);
+      window.removeEventListener("resize", updateActiveFromScroll);
+    };
+  }, [headings, releasePinnedActive, updateActiveFromScroll, value]);
+
+  const onSelectHeading = useCallback(
+    (id: string) => {
+      const el = ref.current;
+      if (!el) return;
+      const matched = matchEditorHeadingElements(el, headings);
+      const hit = matched.find((m) => m.id === id);
+      if (!hit) return;
+      pinnedIdRef.current = id;
+      ignoreSpyUntilRef.current = Date.now() + 300;
+      setActiveId(id);
+      scrollMemoHeadingIntoContainer(el, hit.el, 12, 160);
+      const range = document.createRange();
+      range.selectNodeContents(hit.el);
+      range.collapse(true);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      el.focus({ preventScroll: true });
+    },
+    [headings]
+  );
 
   const insertImageFiles = async (files: File[]) => {
     const el = ref.current;
@@ -256,43 +358,62 @@ export function MemoContentEditor({
   const minHeightRem = Math.max(rows, 8) * 1.5;
   const showPlaceholder = !value.trim();
 
+  const showToc = headings.length >= 1;
+
   return (
     <div
-      className={`relative ${
-        fillHeight ? "flex h-full min-h-0 flex-1 flex-col" : ""
+      className={`${
+        fillHeight
+          ? `flex h-full min-h-0 flex-1 ${showToc ? "flex-col gap-2" : "flex-col"}`
+          : showToc
+            ? "flex flex-col gap-2"
+            : "relative"
       } ${className}`.trim()}
     >
-      {showPlaceholder && (
-        <div className="pointer-events-none absolute left-6 top-5 z-0 text-[15px] leading-relaxed text-slate-400">
-          {placeholder}
-        </div>
+      {showToc && (
+        <MemoMiniToc
+          headings={headings}
+          activeId={activeId}
+          onSelect={onSelectHeading}
+        />
       )}
       <div
-        ref={ref}
-        role="textbox"
-        aria-multiline="true"
-        contentEditable
-        suppressContentEditableWarning
-        onInput={onInput}
-        onPaste={onPaste}
-        onDrop={onDrop}
-        onDragOver={(e) => {
-          if (Array.from(e.dataTransfer?.types || []).includes("Files")) {
-            e.preventDefault();
-          }
-        }}
-        onCompositionStart={() => {
-          composing.current = true;
-        }}
-        onCompositionEnd={() => {
-          composing.current = false;
-          emitMarkdown();
-        }}
-        className={`memo-wysiwyg relative z-10 w-full overflow-y-auto rounded-[1.35rem] border border-slate-200/70 bg-white px-6 py-5 text-[15px] leading-[1.75] text-slate-800 shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_10px_36px_rgba(15,23,42,0.06)] transition-[border-color,box-shadow] focus:border-sky-300/80 focus:outline-none focus:shadow-[0_1px_0_rgba(255,255,255,0.95)_inset,0_0_0_4px_rgba(14,165,233,0.12),0_14px_40px_rgba(15,23,42,0.08)] ${
-          fillHeight ? "h-full min-h-0 flex-1" : ""
+        className={`relative min-w-0 ${
+          fillHeight ? "flex h-full min-h-0 flex-1 flex-col" : "min-w-0 flex-1"
         }`}
-        style={fillHeight ? undefined : { minHeight: `${minHeightRem}rem` }}
-      />
+      >
+        {showPlaceholder && (
+          <div className="pointer-events-none absolute left-6 top-5 z-0 text-[15px] leading-relaxed text-slate-400">
+            {placeholder}
+          </div>
+        )}
+        <div
+          ref={ref}
+          role="textbox"
+          aria-multiline="true"
+          contentEditable
+          suppressContentEditableWarning
+          onInput={onInput}
+          onPaste={onPaste}
+          onDrop={onDrop}
+          onDragOver={(e) => {
+            if (Array.from(e.dataTransfer?.types || []).includes("Files")) {
+              e.preventDefault();
+            }
+          }}
+          onCompositionStart={() => {
+            composing.current = true;
+          }}
+          onCompositionEnd={() => {
+            composing.current = false;
+            emitMarkdown();
+          }}
+          className={`memo-wysiwyg relative z-10 w-full overflow-y-auto rounded-[1.35rem] border border-slate-200/70 bg-white px-6 py-5 text-[15px] leading-[1.75] text-slate-800 shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_10px_36px_rgba(15,23,42,0.06)] transition-[border-color,box-shadow] focus:border-sky-300/80 focus:outline-none focus:shadow-[0_1px_0_rgba(255,255,255,0.95)_inset,0_0_0_4px_rgba(14,165,233,0.12),0_14px_40px_rgba(15,23,42,0.08)] ${
+            fillHeight ? "h-full min-h-0 flex-1" : ""
+          }`}
+          style={fillHeight ? undefined : { minHeight: `${minHeightRem}rem` }}
+        />
+      </div>
       <style>{`
         .memo-wysiwyg .memo-wysiwyg-img {
           display: block;
