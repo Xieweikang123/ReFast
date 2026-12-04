@@ -16,11 +16,15 @@ import {
   saveMemoImageFile,
 } from "../utils/memoImageUtils";
 import {
+  applyMemoScrollAnchor,
+  collectEditorSourceBlocks,
   extractMemoHeadings,
+  findMemoHeadingIdAtOrBefore,
   getMemoHeadingOffsetTop,
   matchEditorHeadingElements,
   resolveActiveMemoHeadingId,
   scrollMemoHeadingIntoContainer,
+  type MemoScrollAnchor,
 } from "../utils/memoPreviewUtils";
 import {
   editorRootToMarkdown,
@@ -39,6 +43,9 @@ interface MemoContentEditorProps {
   /** 填满父级剩余高度（大窗/全屏编辑布局） */
   fillHeight?: boolean;
   className?: string;
+  /** 从预览模式切过来时恢复滚动；用完后由 onRestoreScrollDone 清掉 */
+  restoreScrollAnchor?: MemoScrollAnchor | null;
+  onRestoreScrollDone?: () => void;
 }
 
 async function loadImageBlobs(root: HTMLElement) {
@@ -103,6 +110,8 @@ export function MemoContentEditor({
   autoFocus = false,
   fillHeight = false,
   className = "",
+  restoreScrollAnchor = null,
+  onRestoreScrollDone,
 }: MemoContentEditorProps) {
   const ref = useRef<HTMLDivElement>(null);
   const lastEmitted = useRef(value);
@@ -172,10 +181,58 @@ export function MemoContentEditor({
 
   useEffect(() => {
     if (autoFocus) {
-      const t = window.setTimeout(() => ref.current?.focus(), 0);
+      const t = window.setTimeout(
+        () => ref.current?.focus({ preventScroll: true }),
+        0
+      );
       return () => window.clearTimeout(t);
     }
   }, [autoFocus]);
+
+  /** 编辑区内容就位后按锚点恢复；多等一帧，避免 html 刚写入时高度未稳 */
+  useEffect(() => {
+    if (!restoreScrollAnchor) return;
+    let cancelled = false;
+    const applyNow = () => {
+      const el = ref.current;
+      if (!el) return null;
+      const blocks = collectEditorSourceBlocks(el, value);
+      const appliedOffset = applyMemoScrollAnchor(
+        el,
+        blocks,
+        restoreScrollAnchor,
+        16,
+        0,
+        value.length
+      );
+      if (appliedOffset != null) {
+        const pinAt =
+          restoreScrollAnchor.type === "source"
+            ? restoreScrollAnchor.charOffset
+            : appliedOffset;
+        const headingId = findMemoHeadingIdAtOrBefore(headings, pinAt);
+        if (headingId) {
+          pinnedIdRef.current = headingId;
+          ignoreSpyUntilRef.current = Date.now() + 400;
+          setActiveId(headingId);
+        }
+      }
+      return appliedOffset;
+    };
+    const id = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      applyNow();
+      window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        applyNow();
+        onRestoreScrollDone?.();
+      });
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(id);
+    };
+  }, [headings, onRestoreScrollDone, restoreScrollAnchor, value]);
 
   const updateActiveFromScroll = useCallback(() => {
     if (Date.now() < ignoreSpyUntilRef.current) return;
@@ -204,7 +261,12 @@ export function MemoContentEditor({
     updateActiveFromScroll();
   }, [updateActiveFromScroll]);
 
+  const skipPinClearOnceRef = useRef(true);
   useEffect(() => {
+    if (skipPinClearOnceRef.current) {
+      skipPinClearOnceRef.current = false;
+      return;
+    }
     pinnedIdRef.current = null;
   }, [value]);
 

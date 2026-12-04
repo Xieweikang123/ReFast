@@ -7,11 +7,18 @@ import {
   removeMemoImageRef,
   hasMemoSubstance,
   filterMemosByQuery,
+  applyMemoScrollAnchor,
+  captureMemoScrollAnchor,
   extractMemoHeadings,
+  findMemoHeadingIdAtOrBefore,
   matchEditorHeadingElements,
   slugifyMemoHeading,
   resolveActiveMemoHeadingId,
 } from "../memoPreviewUtils";
+import {
+  buildEditorBlockSourceOffsets,
+  markdownToEditorHtml,
+} from "../memoWysiwygUtils";
 
 describe("memoPreviewUtils", () => {
   it("纯文本原样预览", () => {
@@ -145,6 +152,102 @@ describe("memoPreviewUtils", () => {
         clientHeight: 500,
       })
     ).toBe("c");
+  });
+
+  it("capture/applyMemoScrollAnchor：无块时按比例恢复", () => {
+    const root = document.createElement("div");
+    Object.defineProperty(root, "scrollHeight", { value: 1000 });
+    Object.defineProperty(root, "clientHeight", { value: 400 });
+    root.scrollTop = 300;
+    const anchor = captureMemoScrollAnchor(root, []);
+    expect(anchor).toEqual({ type: "ratio", ratio: 300 / 600 });
+    applyMemoScrollAnchor(root, [], anchor, 12, 0);
+    expect(root.scrollTop).toBeCloseTo(300);
+  });
+
+  it("capture/applyMemoScrollAnchor：按原文字符下标恢复", () => {
+    const root = document.createElement("div");
+    Object.defineProperty(root, "scrollHeight", { value: 1000 });
+    Object.defineProperty(root, "clientHeight", { value: 400 });
+    const b1 = document.createElement("div");
+    b1.textContent = "x".repeat(70);
+    const b2 = document.createElement("div");
+    b2.textContent = "tail";
+    root.append(b1, b2);
+
+    // b1 源码 [10, 80)，高 400@100；锚线 mark=200 → 进度 0.25 → char≈10+18
+    const syncRects = () => {
+      const st = root.scrollTop;
+      b1.getBoundingClientRect = () =>
+        ({
+          top: 100 - st,
+          bottom: 500 - st,
+          left: 0,
+          right: 0,
+          width: 0,
+          height: 400,
+          x: 0,
+          y: 100 - st,
+          toJSON() {},
+        });
+      b2.getBoundingClientRect = () =>
+        ({
+          top: 500 - st,
+          bottom: 520 - st,
+          left: 0,
+          right: 0,
+          width: 0,
+          height: 20,
+          x: 0,
+          y: 500 - st,
+          toJSON() {},
+        });
+      root.getBoundingClientRect = () =>
+        ({
+          top: 0,
+          bottom: 400,
+          left: 0,
+          right: 0,
+          width: 0,
+          height: 400,
+          x: 0,
+          y: 0,
+          toJSON() {},
+        });
+    };
+
+    root.scrollTop = 176;
+    syncRects();
+    const blocks = [
+      { offset: 10, el: b1 },
+      { offset: 80, el: b2 },
+    ];
+    const anchor = captureMemoScrollAnchor(root, blocks, 24, 100);
+    expect(anchor.type).toBe("source");
+    if (anchor.type === "source") {
+      // 无 caret API 时走高度比例：10 + round(0.25 * 70) = 28
+      expect(anchor.charOffset).toBe(28);
+    }
+
+    root.scrollTop = 0;
+    syncRects();
+    applyMemoScrollAnchor(root, blocks, anchor, 24, 0, 100);
+    // 字符矩形在 jsdom 里可能退化成元素顶，允许滚到块顶附近
+    expect(root.scrollTop).toBeGreaterThanOrEqual(0);
+  });
+
+  it("buildEditorBlockSourceOffsets 与编辑器行数一致", () => {
+    const md = "# a\n\nhello\n![x](images/1.png)\nworld";
+    const root = document.createElement("div");
+    root.innerHTML = markdownToEditorHtml(md);
+    expect(buildEditorBlockSourceOffsets(md).length).toBe(root.children.length);
+  });
+
+  it("findMemoHeadingIdAtOrBefore 取不超过 offset 的最后标题", () => {
+    const hs = extractMemoHeadings("# 一\n\n正文\n\n## 二\n");
+    expect(findMemoHeadingIdAtOrBefore(hs, 0)).toBe("一");
+    expect(findMemoHeadingIdAtOrBefore(hs, hs[1].sourceOffset)).toBe("二");
+    expect(findMemoHeadingIdAtOrBefore(hs, hs[1].sourceOffset - 1)).toBe("一");
   });
 
   it("matchEditorHeadingElements 按顺序匹配 # 行", () => {

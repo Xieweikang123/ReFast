@@ -1,3 +1,5 @@
+import { buildEditorBlockSourceOffsets } from "./memoWysiwygUtils";
+
 /** 将 Markdown 图片语法收成 [图片]，便于列表摘要 */
 export function stripMemoImages(content: string): string {
   return content.replace(/!\[[^\]]*\]\([^)]+\)/g, "[图片]");
@@ -148,6 +150,361 @@ export function findMemoHeadingIdBySourceOffset(
 ): string | undefined {
   if (sourceOffset == null || !Number.isFinite(sourceOffset)) return undefined;
   return headings.find((h) => h.sourceOffset === sourceOffset)?.id;
+}
+
+/**
+ * 预览 ↔ 编辑切换时的滚动锚点。
+ * `charOffset` = 原文 UTF-16 下标；两边都滚到该字符附近，避免「一大段 vs 多行」错位。
+ */
+export type MemoScrollAnchor =
+  | { type: "source"; charOffset: number }
+  | { type: "ratio"; ratio: number };
+
+/** 带源码 offset 的内容块（预览 hast 块 / 编辑行） */
+export type MemoSourceBlock = { offset: number; el: HTMLElement };
+
+/** 在预览 DOM 中按 id 收集已挂载的标题元素 */
+export function findPreviewHeadingElements(
+  scope: HTMLElement,
+  content: string
+): Array<{ id: string; el: HTMLElement }> {
+  const out: Array<{ id: string; el: HTMLElement }> = [];
+  for (const h of extractMemoHeadings(content)) {
+    const el =
+      scope.querySelector(`[id="${CSS.escape(h.id)}"]`) ??
+      scope.querySelector(`#${CSS.escape(h.id)}`);
+    if (el instanceof HTMLElement) out.push({ id: h.id, el });
+  }
+  return out;
+}
+
+/** 预览滚动容器内吸顶目录高度（作视口锚线） */
+export function measureMemoStickyTocOffset(scrollRoot: HTMLElement): number {
+  const toc = scrollRoot.querySelector('[aria-label="目录"]');
+  if (!(toc instanceof HTMLElement)) return 0;
+  return toc.offsetHeight;
+}
+
+/** 从预览 DOM 收集带 data-memo-source-offset 的块 */
+export function collectPreviewSourceBlocks(
+  scope: HTMLElement
+): MemoSourceBlock[] {
+  const nodes = scope.querySelectorAll("[data-memo-source-offset]");
+  const out: MemoSourceBlock[] = [];
+  for (const node of Array.from(nodes)) {
+    if (!(node instanceof HTMLElement)) continue;
+    const raw = node.getAttribute("data-memo-source-offset");
+    const offset = raw != null ? Number(raw) : NaN;
+    if (!Number.isFinite(offset)) continue;
+    out.push({ offset, el: node });
+  }
+  out.sort((a, b) => a.offset - b.offset);
+  return out;
+}
+
+/**
+ * 编辑区子块 ↔ 源码 offset。
+ * 用当前 markdown 重算 offset，避免编辑后 DOM 属性过期。
+ */
+export function collectEditorSourceBlocks(
+  editorRoot: HTMLElement,
+  content: string
+): MemoSourceBlock[] {
+  const offsets = buildEditorBlockSourceOffsets(content);
+  const children = Array.from(editorRoot.children) as HTMLElement[];
+  const n = Math.min(children.length, offsets.length);
+  const out: MemoSourceBlock[] = [];
+  for (let i = 0; i < n; i++) {
+    out.push({ offset: offsets[i], el: children[i] });
+  }
+  const last = offsets[offsets.length - 1] ?? 0;
+  for (let i = n; i < children.length; i++) {
+    out.push({ offset: last, el: children[i] });
+  }
+  return out;
+}
+
+/** 源码位置处或之前最近的标题 id（恢复后钉 TOC） */
+export function findMemoHeadingIdAtOrBefore(
+  headings: MemoHeading[],
+  offset: number
+): string | undefined {
+  let id: string | undefined;
+  for (const h of headings) {
+    if (h.sourceOffset <= offset) id = h.id;
+    else break;
+  }
+  return id;
+}
+
+function sortBlocksByOffset(blocks: MemoSourceBlock[]): MemoSourceBlock[] {
+  return [...blocks].sort((a, b) => a.offset - b.offset);
+}
+
+function blockSourceEnd(
+  sorted: MemoSourceBlock[],
+  index: number,
+  contentLength: number
+): number {
+  if (index + 1 < sorted.length) return sorted[index + 1].offset;
+  return Math.max(contentLength, sorted[index]?.offset ?? 0);
+}
+
+function findBlockContaining(
+  blocks: MemoSourceBlock[],
+  node: Node | null
+): MemoSourceBlock | null {
+  let cur: Node | null = node;
+  while (cur) {
+    if (cur instanceof HTMLElement) {
+      for (const b of blocks) {
+        if (b.el === cur) return b;
+      }
+    }
+    cur = cur.parentNode;
+  }
+  return null;
+}
+
+function textOffsetWithinElement(
+  el: HTMLElement,
+  targetNode: Node,
+  targetOffset: number
+): number {
+  try {
+    const range = el.ownerDocument.createRange();
+    range.selectNodeContents(el);
+    range.setEnd(targetNode, targetOffset);
+    return range.toString().length;
+  } catch {
+    return 0;
+  }
+}
+
+/** 在元素文本第 n 个字符处取视口矩形（用于精确滚到字符） */
+export function getClientRectAtTextOffset(
+  el: HTMLElement,
+  textOffset: number
+): DOMRect | null {
+  const doc = el.ownerDocument;
+  const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let remaining = Math.max(0, textOffset);
+  let node = walker.nextNode() as Text | null;
+  while (node) {
+    const len = node.length;
+    if (remaining <= len) {
+      const range = doc.createRange();
+      const at = Math.min(len, Math.max(0, remaining));
+      range.setStart(node, at);
+      range.collapse(true);
+      const rects =
+        typeof range.getClientRects === "function"
+          ? range.getClientRects()
+          : null;
+      if (rects && rects.length > 0) return rects[0];
+      if (typeof range.getBoundingClientRect === "function") {
+        const box = range.getBoundingClientRect();
+        if (box.height > 0 || box.width > 0) return box;
+      }
+      break;
+    }
+    remaining -= len;
+    node = walker.nextNode() as Text | null;
+  }
+  return el.getBoundingClientRect();
+}
+
+function caretRangeAtReadingLine(
+  scrollRoot: HTMLElement,
+  spyOffset: number
+): Range | null {
+  const doc = scrollRoot.ownerDocument;
+  const rect = scrollRoot.getBoundingClientRect();
+  const x = rect.left + Math.min(Math.max(rect.width / 2, 32), rect.width - 8);
+  const y = rect.top + spyOffset + 1;
+  const extended = doc as Document & {
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
+    caretPositionFromPoint?: (
+      x: number,
+      y: number
+    ) => { offsetNode: Node; offset: number } | null;
+  };
+  if (typeof extended.caretRangeFromPoint === "function") {
+    return extended.caretRangeFromPoint(x, y);
+  }
+  if (typeof extended.caretPositionFromPoint === "function") {
+    const pos = extended.caretPositionFromPoint(x, y);
+    if (!pos) return null;
+    try {
+      const range = doc.createRange();
+      range.setStart(pos.offsetNode, pos.offset);
+      range.collapse(true);
+      return range;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function mapDomOffsetToSourceChar(
+  blockOffset: number,
+  blockEnd: number,
+  domOffset: number,
+  domLength: number
+): number {
+  const span = Math.max(1, blockEnd - blockOffset);
+  const domLen = Math.max(1, domLength);
+  if (Math.abs(span - domLen) <= 2) {
+    return blockOffset + Math.min(span, Math.max(0, domOffset));
+  }
+  return (
+    blockOffset + Math.round((Math.min(domLen, Math.max(0, domOffset)) / domLen) * span)
+  );
+}
+
+function mapSourceCharToDomOffset(
+  blockOffset: number,
+  blockEnd: number,
+  charOffset: number,
+  domLength: number
+): number {
+  const span = Math.max(1, blockEnd - blockOffset);
+  const local = Math.min(span, Math.max(0, charOffset - blockOffset));
+  const domLen = Math.max(1, domLength);
+  if (Math.abs(span - domLen) <= 2) {
+    return Math.min(domLen, local);
+  }
+  return Math.round((local / span) * domLen);
+}
+
+/**
+ * 在视口锚线处抓取原文字符下标。
+ * 优先 caretRangeFromPoint；失败则按块顶 + 高度比例估算。
+ */
+export function captureMemoScrollAnchor(
+  scrollRoot: HTMLElement,
+  blocks: MemoSourceBlock[],
+  spyOffset = 24,
+  contentLength = 0
+): MemoScrollAnchor {
+  const contentLen = Math.max(0, contentLength);
+  if (blocks.length === 0) {
+    const max = Math.max(0, scrollRoot.scrollHeight - scrollRoot.clientHeight);
+    return {
+      type: "ratio",
+      ratio: max > 0 ? scrollRoot.scrollTop / max : 0,
+    };
+  }
+
+  const sorted = sortBlocksByOffset(blocks);
+  const caret = caretRangeAtReadingLine(scrollRoot, spyOffset);
+  if (caret) {
+    const hit = findBlockContaining(blocks, caret.startContainer);
+    if (hit) {
+      const idx = sorted.findIndex((b) => b.el === hit.el);
+      const end = blockSourceEnd(sorted, Math.max(0, idx), contentLen);
+      const domOff = textOffsetWithinElement(
+        hit.el,
+        caret.startContainer,
+        caret.startOffset
+      );
+      const domLen = (hit.el.textContent ?? "").length;
+      const charOffset = mapDomOffsetToSourceChar(
+        hit.offset,
+        end,
+        domOff,
+        domLen
+      );
+      const clamped = Math.max(0, charOffset);
+      return {
+        type: "source",
+        charOffset: contentLen > 0 ? Math.min(contentLen, clamped) : clamped,
+      };
+    }
+  }
+
+  // 回退：视觉上压在锚线下的块 + 高度比例
+  const mark = scrollRoot.scrollTop + spyOffset;
+  const visual = sorted
+    .map((b) => ({
+      ...b,
+      top: getMemoHeadingOffsetTop(scrollRoot, b.el),
+      height: Math.max(1, b.el.getBoundingClientRect().height),
+    }))
+    .sort((a, b) => a.top - b.top || a.offset - b.offset);
+  let hit = visual[0];
+  for (const b of visual) {
+    if (b.top <= mark + 0.5) hit = b;
+    else break;
+  }
+  const idx = sorted.findIndex((b) => b.el === hit.el);
+  const end = blockSourceEnd(sorted, Math.max(0, idx), contentLen);
+  const progress = Math.min(1, Math.max(0, (mark - hit.top) / hit.height));
+  const charOffset =
+    hit.offset + Math.round(progress * Math.max(1, end - hit.offset));
+  const clamped = Math.max(0, charOffset);
+  return {
+    type: "source",
+    charOffset: contentLen > 0 ? Math.min(contentLen, clamped) : clamped,
+  };
+}
+
+/**
+ * 滚到原文字符位置。
+ * 返回命中块的 source offset（便于映射标题 id）。
+ */
+export function applyMemoScrollAnchor(
+  scrollRoot: HTMLElement,
+  blocks: MemoSourceBlock[],
+  anchor: MemoScrollAnchor,
+  offset = 12,
+  durationMs = 0,
+  contentLength = 0
+): number | null {
+  if (anchor.type === "source" && blocks.length > 0) {
+    const contentLen = Math.max(0, contentLength);
+    const sorted = sortBlocksByOffset(blocks);
+    const S = Math.max(0, anchor.charOffset);
+    let hitIdx = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      if (sorted[i].offset <= S) hitIdx = i;
+      else break;
+    }
+    const hit = sorted[hitIdx];
+    const end = blockSourceEnd(sorted, hitIdx, contentLen);
+    const domLen = (hit.el.textContent ?? "").length;
+    const domTarget = mapSourceCharToDomOffset(
+      hit.offset,
+      end,
+      S,
+      domLen
+    );
+    const marker = getClientRectAtTextOffset(hit.el, domTarget);
+    if (marker) {
+      const rootRect = scrollRoot.getBoundingClientRect();
+      const top =
+        marker.top - rootRect.top + scrollRoot.scrollTop;
+      animateScrollTop(scrollRoot, Math.max(0, top - offset), durationMs);
+      return hit.offset;
+    }
+    const progress =
+      Math.max(1, end - hit.offset) > 0
+        ? Math.min(1, Math.max(0, (S - hit.offset) / Math.max(1, end - hit.offset)))
+        : 0;
+    const top = getMemoHeadingOffsetTop(scrollRoot, hit.el);
+    const height = Math.max(1, hit.el.getBoundingClientRect().height);
+    animateScrollTop(
+      scrollRoot,
+      Math.max(0, top + height * progress - offset),
+      durationMs
+    );
+    return hit.offset;
+  }
+  const ratio = anchor.type === "ratio" ? anchor.ratio : 0;
+  const max = Math.max(0, scrollRoot.scrollHeight - scrollRoot.clientHeight);
+  scrollRoot.scrollTop = max * Math.min(1, Math.max(0, ratio));
+  return null;
 }
 
 /** 标题相对滚动容器内容顶部的偏移 */

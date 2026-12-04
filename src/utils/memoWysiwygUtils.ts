@@ -55,15 +55,67 @@ function splitMarkdownChunks(md: string): Chunk[] {
   return chunks;
 }
 
+/** 与预览 DOM 共用的源码 offset 标记，供预览↔编辑滚动对齐 */
+export const MEMO_SOURCE_OFFSET_ATTR = "data-memo-source-offset";
+
+/**
+ * 按 markdownToEditorHtml 的切分行规则，给出每一编辑块对应的源码起始 offset。
+ * 用于模式切换时按正文位置对齐（不依赖易过期的 DOM 属性）。
+ */
+export function buildEditorBlockSourceOffsets(md: string): number[] {
+  const raw = md ?? "";
+  if (!raw.trim()) return [0];
+
+  const offsets: number[] = [];
+  const re = /!\[([^\]]*)\]\((images\/[^)]+)\)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null) {
+    if (m.index > last) {
+      appendTextLineSourceOffsets(raw, last, m.index, offsets);
+    }
+    offsets.push(m.index);
+    last = m.index + m[0].length;
+  }
+  if (last < raw.length) {
+    appendTextLineSourceOffsets(raw, last, raw.length, offsets);
+  }
+  return offsets.length > 0 ? offsets : [0];
+}
+
+function appendTextLineSourceOffsets(
+  raw: string,
+  from: number,
+  to: number,
+  out: number[]
+): void {
+  const text = raw.slice(from, to);
+  const lines = text.split("\n");
+  let offset = from;
+  for (let i = 0; i < lines.length; i++) {
+    out.push(offset);
+    offset += lines[i].length;
+    if (i < lines.length - 1) offset += 1;
+  }
+}
+
 /** 将备忘录 Markdown 转为 contentEditable 初始 HTML（图片仅带 data-memo-src） */
 export function markdownToEditorHtml(md: string): string {
   const raw = md ?? "";
   if (!raw.trim()) {
-    return "<div><br></div>";
+    return `<div ${MEMO_SOURCE_OFFSET_ATTR}="0"><br></div>`;
   }
 
   const chunks = splitMarkdownChunks(raw);
+  const offsets = buildEditorBlockSourceOffsets(raw);
   let html = "";
+  let blockIndex = 0;
+
+  const nextOffsetAttr = () => {
+    const off = offsets[blockIndex] ?? 0;
+    blockIndex += 1;
+    return `${MEMO_SOURCE_OFFSET_ATTR}="${off}"`;
+  };
 
   const appendTextAsDivs = (text: string) => {
     const lines = text.split("\n");
@@ -71,9 +123,9 @@ export function markdownToEditorHtml(md: string): string {
       const line = lines[i];
       // 连续换行产生空行
       if (line.length === 0) {
-        html += "<div><br></div>";
+        html += `<div ${nextOffsetAttr()}><br></div>`;
       } else {
-        html += `<div>${escapeHtml(line)}</div>`;
+        html += `<div ${nextOffsetAttr()}>${escapeHtml(line)}</div>`;
       }
     }
   };
@@ -82,11 +134,11 @@ export function markdownToEditorHtml(md: string): string {
     if (chunk.type === "text") {
       appendTextAsDivs(chunk.value);
     } else {
-      html += `<div><img data-memo-src="${escapeHtml(chunk.src)}" alt="${escapeHtml(chunk.alt)}" class="memo-wysiwyg-img" /></div>`;
+      html += `<div ${nextOffsetAttr()}><img data-memo-src="${escapeHtml(chunk.src)}" alt="${escapeHtml(chunk.alt)}" class="memo-wysiwyg-img" /></div>`;
     }
   }
 
-  return html || "<div><br></div>";
+  return html || `<div ${MEMO_SOURCE_OFFSET_ATTR}="0"><br></div>`;
 }
 
 function isBlockElement(el: HTMLElement): boolean {

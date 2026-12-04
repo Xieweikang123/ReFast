@@ -15,12 +15,17 @@ import { tauriApi } from "../api/tauri";
 import { useMemoImageUrl } from "../hooks/useMemoImageUrl";
 import { isMemoLocalImageSrc } from "../utils/memoImageUtils";
 import {
+  applyMemoScrollAnchor,
+  collectPreviewSourceBlocks,
   extractMemoHeadings,
+  findMemoHeadingIdAtOrBefore,
   findMemoHeadingIdBySourceOffset,
   getMemoHeadingOffsetTop,
   resolveActiveMemoHeadingId,
   scrollMemoHeadingIntoContainer,
+  type MemoScrollAnchor,
 } from "../utils/memoPreviewUtils";
+import { MEMO_SOURCE_OFFSET_ATTR } from "../utils/memoWysiwygUtils";
 import { MemoMiniToc } from "./MemoMiniToc";
 
 type PreviewState = {
@@ -590,10 +595,17 @@ function MemoLocalImage({
 
 interface MemoMarkdownProps {
   content: string;
+  /** 从编辑模式切过来时恢复滚动；用完后由 onRestoreScrollDone 清掉 */
+  restoreScrollAnchor?: MemoScrollAnchor | null;
+  onRestoreScrollDone?: () => void;
 }
 
 /** 备忘录详情：Markdown + 本地相对路径图片；点击图片可大图预览并复制 */
-export function MemoMarkdown({ content }: MemoMarkdownProps) {
+export function MemoMarkdown({
+  content,
+  restoreScrollAnchor = null,
+  onRestoreScrollDone,
+}: MemoMarkdownProps) {
   const text = content?.trim() ? content : "(无内容)";
   const rootRef = useRef<HTMLDivElement>(null);
   const tocBarRef = useRef<HTMLDivElement>(null);
@@ -669,9 +681,71 @@ export function MemoMarkdown({ content }: MemoMarkdownProps) {
     updateActiveFromScroll();
   }, [updateActiveFromScroll]);
 
+  const skipPinClearOnceRef = useRef(true);
   useEffect(() => {
+    // 首轮挂载不清 pin，避免刚恢复的章节高亮被立刻打掉
+    if (skipPinClearOnceRef.current) {
+      skipPinClearOnceRef.current = false;
+      return;
+    }
     pinnedIdRef.current = null;
   }, [text]);
+
+  /** 预览挂载后按锚点恢复滚动；再补一帧纠正吸顶目录高度 */
+  useLayoutEffect(() => {
+    if (!restoreScrollAnchor) return;
+    const scope = rootRef.current;
+    if (!scope) {
+      onRestoreScrollDone?.();
+      return;
+    }
+    const scrollRoot = findNearestScrollParent(scope);
+    if (!scrollRoot) {
+      onRestoreScrollDone?.();
+      return;
+    }
+
+    const applyNow = () => {
+      const blocks = collectPreviewSourceBlocks(scope);
+      const jumpOffset = Math.max(12, stickyTocOffset() + 10);
+      const appliedOffset = applyMemoScrollAnchor(
+        scrollRoot,
+        blocks,
+        restoreScrollAnchor,
+        jumpOffset,
+        0,
+        content.length
+      );
+      if (appliedOffset != null) {
+        const pinAt =
+          restoreScrollAnchor.type === "source"
+            ? restoreScrollAnchor.charOffset
+            : appliedOffset;
+        const headingId = findMemoHeadingIdAtOrBefore(
+          headingsRef.current,
+          pinAt
+        );
+        if (headingId) {
+          pinnedIdRef.current = headingId;
+          ignoreSpyUntilRef.current = Date.now() + 400;
+          setActiveId(headingId);
+        }
+      }
+      return appliedOffset;
+    };
+
+    applyNow();
+    const id = requestAnimationFrame(() => {
+      applyNow();
+      onRestoreScrollDone?.();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [
+    content,
+    onRestoreScrollDone,
+    restoreScrollAnchor,
+    stickyTocOffset,
+  ]);
 
   useEffect(() => {
     const scope = rootRef.current;
@@ -734,12 +808,25 @@ export function MemoMarkdown({ content }: MemoMarkdownProps) {
     [stickyTocOffset]
   );
 
-  // 用 hast 源码 offset 绑定 id，避免 StrictMode 双调用把顺序 id 吃光
+  // 用 hast 源码 offset 绑定 id / data-memo-source-offset，供目录与模式切换对齐
   const markdownComponents = useMemo<Components>(() => {
-    const idFor = (node: { position?: { start?: { offset?: number | null } } } | undefined) =>
+    type MdNode = {
+      position?: { start?: { offset?: number | null } };
+    };
+    const sourceOffsetOf = (node: MdNode | undefined) => {
+      const off = node?.position?.start?.offset;
+      return typeof off === "number" && Number.isFinite(off) ? off : undefined;
+    };
+    const sourceProps = (node: MdNode | undefined) => {
+      const off = sourceOffsetOf(node);
+      return off == null
+        ? {}
+        : { [MEMO_SOURCE_OFFSET_ATTR]: String(off) };
+    };
+    const idFor = (node: MdNode | undefined) =>
       findMemoHeadingIdBySourceOffset(
         headingsRef.current,
-        node?.position?.start?.offset ?? undefined
+        sourceOffsetOf(node)
       );
     const headingClass = "scroll-mt-3 font-bold tracking-tight text-slate-900";
     return {
@@ -747,22 +834,48 @@ export function MemoMarkdown({ content }: MemoMarkdownProps) {
         <MemoLocalImage {...props} onOpenPreview={openPreview} />
       ),
       h1: ({ node, children }) => (
-        <h1 id={idFor(node)} className={`text-[1.5rem] ${headingClass}`}>
+        <h1
+          id={idFor(node)}
+          className={`text-[1.5rem] ${headingClass}`}
+          {...sourceProps(node)}
+        >
           {children}
         </h1>
       ),
       h2: ({ node, children }) => (
-        <h2 id={idFor(node)} className={`text-[1.25rem] ${headingClass}`}>
+        <h2
+          id={idFor(node)}
+          className={`text-[1.25rem] ${headingClass}`}
+          {...sourceProps(node)}
+        >
           {children}
         </h2>
       ),
       h3: ({ node, children }) => (
-        <h3 id={idFor(node)} className={`text-[1.1rem] ${headingClass}`}>
+        <h3
+          id={idFor(node)}
+          className={`text-[1.1rem] ${headingClass}`}
+          {...sourceProps(node)}
+        >
           {children}
         </h3>
       ),
-      p: ({ children }) => (
-        <p className="mb-2 whitespace-pre-wrap leading-relaxed">{children}</p>
+      p: ({ node, children }) => (
+        <p
+          className="mb-2 whitespace-pre-wrap leading-relaxed"
+          {...sourceProps(node)}
+        >
+          {children}
+        </p>
+      ),
+      li: ({ node, children }) => (
+        <li {...sourceProps(node)}>{children}</li>
+      ),
+      blockquote: ({ node, children }) => (
+        <blockquote {...sourceProps(node)}>{children}</blockquote>
+      ),
+      pre: ({ node, children }) => (
+        <pre {...sourceProps(node)}>{children}</pre>
       ),
       a: ({ href, children }) => (
         <a

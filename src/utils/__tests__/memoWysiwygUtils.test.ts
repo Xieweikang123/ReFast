@@ -32,7 +32,8 @@ describe("memoWysiwygUtils", () => {
 
   it("空内容给出可编辑占位", () => {
     const html = markdownToEditorHtml("");
-    expect(html).toContain("<div>");
+    expect(html).toContain("<div");
+    expect(html).toContain("<br>");
   });
 
   it("从 HTML 提取 img src", () => {

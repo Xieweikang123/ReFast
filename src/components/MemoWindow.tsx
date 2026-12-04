@@ -8,8 +8,13 @@ import { useMemoListScrollRestore } from "../hooks/useMemoListScrollRestore";
 import { useWindowClose } from "../hooks/useWindowClose";
 import { formatFullDateTime } from "../utils/dateUtils";
 import {
+  captureMemoScrollAnchor,
+  collectEditorSourceBlocks,
+  collectPreviewSourceBlocks,
   filterMemosByQuery,
   hasMemoSubstance,
+  measureMemoStickyTocOffset,
+  type MemoScrollAnchor,
 } from "../utils/memoPreviewUtils";
 import {
   buildMemoFileAiPrompt,
@@ -60,12 +65,51 @@ export function MemoWindow() {
   const { showToast, askConfirm, feedbackNodes } = useMemoFeedback();
   const { scrollContainerRef, captureListScroll, markRestoreListScroll } =
     useMemoListScrollRestore(isMemoListMode);
+  /** 预览 ↔ 编辑切换时带着走的滚动锚点 */
+  const [modeScrollAnchor, setModeScrollAnchor] =
+    useState<MemoScrollAnchor | null>(null);
 
   const isEditingMemoRef = useRef(isEditingMemo);
   const askConfirmRef = useRef(askConfirm);
   const didRestoreRouteRef = useRef(false);
   isEditingMemoRef.current = isEditingMemo;
   askConfirmRef.current = askConfirm;
+
+  const clearModeScrollAnchor = useCallback(() => {
+    setModeScrollAnchor(null);
+  }, []);
+
+  const capturePreviewModeAnchor = useCallback(
+    (content: string) => {
+      const root = scrollContainerRef.current;
+      if (!root) {
+        setModeScrollAnchor(null);
+        return;
+      }
+      const blocks = collectPreviewSourceBlocks(root);
+      const spyOffset = Math.max(24, measureMemoStickyTocOffset(root) + 8);
+      setModeScrollAnchor(
+        captureMemoScrollAnchor(root, blocks, spyOffset, content.length)
+      );
+    },
+    [scrollContainerRef]
+  );
+
+  const captureEditModeAnchor = useCallback(
+    (content: string) => {
+      const root = scrollContainerRef.current;
+      const editor = root?.querySelector('[contenteditable="true"]');
+      if (!(editor instanceof HTMLElement)) {
+        setModeScrollAnchor(null);
+        return;
+      }
+      const blocks = collectEditorSourceBlocks(editor, content);
+      setModeScrollAnchor(
+        captureMemoScrollAnchor(editor, blocks, 16, content.length)
+      );
+    },
+    [scrollContainerRef]
+  );
 
   const loadMemos = useCallback(
     async (options?: { quiet?: boolean }) => {
@@ -171,6 +215,7 @@ export function MemoWindow() {
   /** 退出编辑回到列表（丢弃本地编辑态） */
   const returnToList = useCallback(() => {
     markRestoreListScroll();
+    setModeScrollAnchor(null);
     setIsMemoListMode(true);
     setSelectedMemo(null);
     setMemoEditTitle("");
@@ -189,6 +234,7 @@ export function MemoWindow() {
   const openPreview = useCallback(
     (memo: MemoItem) => {
       captureListScroll();
+      setModeScrollAnchor(null);
       setMemoViewMode("preview");
       setIsMemoListMode(false);
       setSelectedMemo(memo);
@@ -203,6 +249,7 @@ export function MemoWindow() {
   const openEdit = useCallback(
     (memo: MemoItem) => {
       captureListScroll();
+      setModeScrollAnchor(null);
       setMemoViewMode("edit");
       setIsMemoListMode(false);
       setSelectedMemo(memo);
@@ -243,6 +290,7 @@ export function MemoWindow() {
       showToast("请先输入内容", "error");
       return;
     }
+    captureEditModeAnchor(memoEditContent);
     setMemoViewMode("preview");
     setIsEditingMemo(false);
   }, [
@@ -252,6 +300,7 @@ export function MemoWindow() {
     isDirty,
     saveNow,
     showToast,
+    captureEditModeAnchor,
   ]);
 
   useEffect(() => {
@@ -364,6 +413,9 @@ export function MemoWindow() {
       }
 
       if (e.key === "Escape" || e.keyCode === 27) {
+        // 预览详情：Esc 不回列表（留给灯箱等子层）
+        if (!isMemoListMode && !isEditingMemo) return;
+
         e.preventDefault();
         e.stopPropagation();
 
@@ -371,8 +423,6 @@ export function MemoWindow() {
           await handleClose();
         } else if (isEditingMemo) {
           await leaveEditToList();
-        } else {
-          returnToList();
         }
       }
     };
@@ -396,6 +446,7 @@ export function MemoWindow() {
 
   const startNewMemo = () => {
     captureListScroll();
+    setModeScrollAnchor(null);
     setIsMemoListMode(false);
     setSelectedMemo(null);
     setMemoEditTitle("");
@@ -512,6 +563,7 @@ export function MemoWindow() {
                 mode={isEditingMemo ? "edit" : "preview"}
                 onEdit={() => {
                   if (!selectedMemo || isEditingMemo) return;
+                  capturePreviewModeAnchor(selectedMemo.content);
                   setMemoViewMode("edit");
                   setMemoEditTitle(selectedMemo.title);
                   setMemoEditContent(selectedMemo.content);
@@ -652,6 +704,8 @@ export function MemoWindow() {
                 onChange={setMemoEditContent}
                 autoFocus
                 fillHeight
+                restoreScrollAnchor={modeScrollAnchor}
+                onRestoreScrollDone={clearModeScrollAnchor}
               />
             </div>
           </div>
@@ -686,7 +740,11 @@ export function MemoWindow() {
               )}
             </header>
             <div className="px-7 py-6">
-              <MemoMarkdown content={selectedMemo.content} />
+              <MemoMarkdown
+                content={selectedMemo.content}
+                restoreScrollAnchor={modeScrollAnchor}
+                onRestoreScrollDone={clearModeScrollAnchor}
+              />
             </div>
           </article>
         ) : null}
