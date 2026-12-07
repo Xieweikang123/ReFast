@@ -5,7 +5,7 @@
 
 import { startTransition, useEffect, useRef, useState } from "react";
 import { computeCombinedResults } from "../utils/combineResultsUtils";
-import { shouldAutoSearchEverything } from "../utils/searchFilterUtils";
+import { getSearchIdentity, shouldAutoSearchEverything } from "../utils/searchFilterUtils";
 import {
   EVERYTHING_LAUNCHER_MERGE_LIMIT,
   getEffectiveSearchKeyword,
@@ -174,7 +174,9 @@ export function useCombinedResults(options: UseCombinedResultsOptions) {
     includeLocalWithSearchEngine,
   ]);
 
-  const isStable = combinedResultsQuery === query;
+  // 与 useSearch 的去重身份一致。只多了首尾空白时，搜索源不会再更新，
+  // 合并 effect 也不会重跑；若仍要求字符串全等，状态会一直停在「整理排序」。
+  const isStable = getSearchIdentity(combinedResultsQuery) === getSearchIdentity(query);
 
   return {
     combinedResults,

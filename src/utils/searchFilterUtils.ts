@@ -79,6 +79,18 @@ export function hasSearchKeyword(parsed: ParsedSearchFilter): boolean {
 }
 
 /**
+ * 搜索去重用的查询身份。
+ * 首尾空白不影响身份；「a」和「a 」这种前缀语义不同，身份也不同。
+ */
+export function getSearchIdentity(query: string): string {
+  const parsed = parseSearchFilter(query);
+  if (parsed.hasFilter) {
+    return `${parsed.matchedPrefix ?? ""}${parsed.keyword}`;
+  }
+  return parsed.keyword;
+}
+
+/**
  * 按 scope 判断是否应搜索某一数据源
  */
 export function shouldSearchSource(

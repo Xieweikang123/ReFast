@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import {
   parseSearchFilter,
+  getSearchIdentity,
   hasSearchKeyword,
   shouldSearchSource,
   resultMatchesScope,
@@ -43,6 +44,15 @@ describe("searchFilterUtils", () => {
     const parsed = parseSearchFilter("achrome");
     expect(parsed.hasFilter).toBe(false);
     expect(parsed.keyword).toBe("achrome");
+  });
+
+  it("首尾空白不改变搜索身份，纯前缀除外", () => {
+    expect(getSearchIdentity("CommBridge")).toBe("CommBridge");
+    expect(getSearchIdentity("CommBridge ")).toBe(getSearchIdentity("CommBridge"));
+    expect(getSearchIdentity(" CommBridge")).toBe(getSearchIdentity("CommBridge"));
+    expect(getSearchIdentity("a chrome")).toBe(getSearchIdentity("a  chrome"));
+    expect(getSearchIdentity("a ")).not.toBe(getSearchIdentity("a"));
+    expect(getSearchIdentity("a ")).not.toBe(getSearchIdentity(""));
   });
 
   it("纯前缀无关键词", () => {

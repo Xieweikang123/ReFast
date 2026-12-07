@@ -3,6 +3,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { getSearchIdentity } from "../utils/searchFilterUtils";
 
 export interface SearchStatusDetail {
   primary: string;
@@ -84,7 +85,7 @@ function buildSearchStatus(options: {
 
   if (
     trimmedQuery !== "" &&
-    combinedResultsQuery.trim() !== trimmedQuery &&
+    getSearchIdentity(combinedResultsQuery) !== getSearchIdentity(query) &&
     !isDebouncePending
   ) {
     items.push(`匹配「${trimmedQuery}」`);
@@ -153,7 +154,9 @@ export function useResultsInteractivity(
     }
 
     // 本查询已结算过：保持可交互，不再锁定（状态条仍会提示正在更新）
-    if (settledQueryRef.current === query) {
+    // 用搜索身份比较：末尾多敲一个空格不应让已结算的查询重新锁定
+    const identity = getSearchIdentity(query);
+    if (settledQueryRef.current === identity) {
       setIsInteractive(true);
       setIsSettling(false);
       return;
@@ -167,7 +170,7 @@ export function useResultsInteractivity(
       isLocalSearchPending ||
       !isCombinedStable ||
       isIncrementalLoading ||
-      combinedResultsQuery.trim() !== query.trim();
+      getSearchIdentity(combinedResultsQuery) !== getSearchIdentity(query);
 
     if (busy) {
       setIsSettling(false);
@@ -176,7 +179,7 @@ export function useResultsInteractivity(
 
     setIsSettling(true);
     const timer = window.setTimeout(() => {
-      settledQueryRef.current = query;
+      settledQueryRef.current = identity;
       setIsInteractive(true);
       setIsSettling(false);
     }, settleDelayMs);

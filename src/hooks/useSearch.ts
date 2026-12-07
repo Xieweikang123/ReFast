@@ -14,6 +14,7 @@ import {
 } from "../utils/launcherUtils";
 import {
   parseSearchFilter,
+  getSearchIdentity,
   hasSearchKeyword,
   shouldSearchSource,
   shouldAutoSearchEverything,
@@ -103,10 +104,7 @@ function buildSearchIdentity(
   query: string,
   includeLocalWithSearchEngine: boolean
 ): string {
-  const parsed = parseSearchFilter(query);
-  const base = parsed.hasFilter
-    ? `${parsed.matchedPrefix ?? ""}${parsed.keyword}`
-    : parsed.keyword;
+  const base = getSearchIdentity(query);
   return includeLocalWithSearchEngine ? `${base}::with-local` : base;
 }
 
