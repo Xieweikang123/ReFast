@@ -1,6 +1,6 @@
 {
   "productName": "ReFast",
-  "version": "1.0.92",
+  "version": "1.0.93",
   "identifier": "com.re-fast.app",
   "build": {
     "beforeDevCommand": "npm run dev",
