@@ -1,10 +1,10 @@
 /**
  * 启动器剪贴板静默建议：路径 / URL / JSON / 公式 / 换算 / hex / 多行算式
- * 只产出建议，不自动改 query。
+ * 只产出建议，不自动改 query。路径建议用于一键打开对应文件夹。
  */
 
 import type { tauriApi } from "../api/tauri";
-import { isMathExpression } from "./launcherUtils";
+import { extractUrls, isMathExpression } from "./launcherUtils";
 import {
   convertUnit,
   evaluateMathExpression,
@@ -26,6 +26,8 @@ export interface ClipboardSuggestion {
   message: string;
   actionLabel: string;
   testId: string;
+  /** 路径建议：目标是否为文件夹（文件夹直接打开；文件则打开所在目录并选中） */
+  isFolder?: boolean;
 }
 
 const JSON_MAX_CHARS = 200_000;
@@ -57,6 +59,116 @@ export function looksLikeFilesystemPath(text: string): boolean {
     /^[A-Za-z]:/.test(s) ||
     s.startsWith("\\\\")
   );
+}
+
+/** Windows 绝对路径：盘符或 UNC。相对路径、网址不当作剪贴板路径候选。 */
+export function looksLikeAbsoluteWindowsPath(text: string): boolean {
+  const s = text.trim();
+  if (!s) return false;
+  if (/^https?:\/\//i.test(s)) return false;
+  return /^[A-Za-z]:[\\/]/.test(s) || s.startsWith("\\\\");
+}
+
+/** `file:///D:/foo` → `D:\foo`；解不出则 null */
+export function fileUrlToWindowsPath(url: string): string | null {
+  const trimmed = url.trim();
+  if (!/^file:/i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    let pathname = decodeURIComponent(parsed.pathname || "");
+    if (/^\/[A-Za-z]:/.test(pathname)) {
+      pathname = pathname.slice(1);
+    }
+    if (!pathname) return null;
+    return pathname.replace(/\//g, "\\");
+  } catch {
+    return null;
+  }
+}
+
+function trimPathCandidate(raw: string): string {
+  let s = raw
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .replace(/[，。；;,.、)）\]】>'":]+$/g, "")
+    .trim();
+  if (/^[A-Za-z]:[\\/]/.test(s)) {
+    s = s.replace(/\//g, "\\");
+  }
+  return s;
+}
+
+/** 路径后面常跟中文说明、全角括号、体积备注，从这些字符起截断 */
+const PATH_TAIL_CUT = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/;
+
+function expandPathCandidate(path: string): string[] {
+  const variants: string[] = [];
+  const add = (raw: string) => {
+    const s = trimPathCandidate(raw);
+    if (!s) return;
+    if (variants.some((existing) => existing.toLowerCase() === s.toLowerCase())) {
+      return;
+    }
+    variants.push(s);
+  };
+
+  add(path);
+  const cut = path.search(PATH_TAIL_CUT);
+  if (cut >= 3) {
+    add(path.slice(0, cut));
+  }
+  const noTrailNote = path.replace(/\s*[\(（\[【].*$/u, "");
+  if (noTrailNote !== path) {
+    add(noTrailNote);
+  }
+  return variants;
+}
+
+const MAX_PATH_CANDIDATES = 8;
+
+/**
+ * 从剪贴板文本抽出 Windows 绝对路径候选（尚未检查是否存在）。
+ * 覆盖：整行路径、引号包裹、file://、夹在一段话里的盘符/UNC 路径。
+ */
+export function extractFilesystemPathCandidates(text: string): string[] {
+  if (!text) return [];
+  const out: string[] = [];
+  const push = (raw: string | null | undefined) => {
+    if (!raw) return;
+    let s = trimPathCandidate(raw);
+    if (/^file:/i.test(s)) {
+      const converted = fileUrlToWindowsPath(s);
+      if (!converted) return;
+      s = converted;
+    }
+    for (const variant of expandPathCandidate(s)) {
+      if (!looksLikeAbsoluteWindowsPath(variant)) continue;
+      if (out.some((existing) => existing.toLowerCase() === variant.toLowerCase())) {
+        continue;
+      }
+      out.push(variant);
+    }
+  };
+
+  push(normalizeClipboardFirstLine(text));
+
+  for (const match of text.matchAll(/["']([^"']+)["']/g)) {
+    push(match[1]);
+  }
+
+  for (const match of text.matchAll(/file:[^\s"'<>]+/gi)) {
+    push(match[0]);
+  }
+
+  // 夹在中文句子里时，路径停在汉字/全角标点前，避免把后面的说明吞进去。
+  // 盘符必须在词边界，避免把 https://、file:/// 里的 s:/、e:/ 当成路径。
+  for (const match of text.matchAll(
+    /(?:^|[^A-Za-z0-9])(([A-Za-z]:[\\/]|\\\\)[^\r\n"'<>|*?\u3000-\u303f\u3400-\u9fff\uff00-\uffef]*)/g
+  )) {
+    push(match[1]);
+  }
+
+  return out.slice(0, MAX_PATH_CANDIDATES);
 }
 
 export function looksLikeUrl(text: string): boolean {
@@ -115,12 +227,15 @@ export function detectMultilineCalcPad(text: string): string | null {
   return text.trim();
 }
 
-function pathSuggestion(raw: string): ClipboardSuggestion {
+function pathSuggestion(raw: string, isFolder: boolean): ClipboardSuggestion {
   return {
     kind: "path",
     raw,
-    message: `剪贴板有路径：${truncatePreview(raw)}`,
-    actionLabel: "搜索",
+    isFolder,
+    message: isFolder
+      ? `剪贴板有文件夹：${truncatePreview(raw)}`
+      : `剪贴板有文件：${truncatePreview(raw)}`,
+    actionLabel: "打开文件夹",
     testId: "clipboard-suggest-path-button",
   };
 }
@@ -132,20 +247,25 @@ function pathSuggestion(raw: string): ClipboardSuggestion {
 export function detectClipboardSuggestion(input: {
   text?: string | null;
   filePath?: string | null;
-  /** 已确认存在的路径（text 规范化后或 HDROP） */
+  /** 已确认存在的路径（text 抽出或 HDROP） */
   existingPath?: string | null;
+  existingPathIsFolder?: boolean | null;
 }): ClipboardSuggestion | null {
   const text = input.text ?? "";
   const existingPath = input.existingPath?.trim() || null;
 
   if (existingPath) {
-    return pathSuggestion(existingPath);
+    return pathSuggestion(existingPath, Boolean(input.existingPathIsFolder));
   }
 
   const firstLine = text ? normalizeClipboardFirstLine(text) : "";
+  const embeddedUrl = text
+    ? extractUrls(text)[0]?.replace(/[，。；;,.、)）\]】>'"]+$/g, "") ?? null
+    : null;
+  const url =
+    firstLine && looksLikeUrl(firstLine) ? firstLine.trim() : embeddedUrl;
 
-  if (firstLine && looksLikeUrl(firstLine)) {
-    const url = firstLine.trim();
+  if (url) {
     return {
       kind: "url",
       raw: url,
@@ -240,23 +360,30 @@ export async function resolveClipboardSuggestion(
   }
 
   let existingPath: string | null = null;
+  let existingPathIsFolder = false;
 
   const candidates: string[] = [];
-  if (text) {
-    const line = normalizeClipboardFirstLine(text);
-    if (line && looksLikeFilesystemPath(line)) {
-      candidates.push(line);
-    }
-  }
   if (filePath && filePath.trim()) {
     candidates.push(filePath.trim());
+  }
+  if (text) {
+    for (const candidate of extractFilesystemPathCandidates(text)) {
+      if (
+        !candidates.some(
+          (existing) => existing.toLowerCase() === candidate.toLowerCase()
+        )
+      ) {
+        candidates.push(candidate);
+      }
+    }
   }
 
   for (const candidate of candidates) {
     try {
       const item = await api.checkPathExists(candidate);
       if (item) {
-        existingPath = candidate;
+        existingPath = item.path || candidate;
+        existingPathIsFolder = Boolean(item.is_folder);
         break;
       }
     } catch {
@@ -264,5 +391,10 @@ export async function resolveClipboardSuggestion(
     }
   }
 
-  return detectClipboardSuggestion({ text, filePath, existingPath });
+  return detectClipboardSuggestion({
+    text,
+    filePath,
+    existingPath,
+    existingPathIsFolder,
+  });
 }

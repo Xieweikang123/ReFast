@@ -1847,10 +1847,21 @@ export function LauncherWindow({ updateInfo }: LauncherWindowProps) {
     async (suggestion: ClipboardSuggestion) => {
       try {
         switch (suggestion.kind) {
-          case "path":
-            await processPastedPath(suggestion.raw);
+          case "path": {
+            const item = await tauriApi.checkPathExists(suggestion.raw);
+            if (!item) {
+              throw new Error(`路径不存在：${suggestion.raw}`);
+            }
+            const target = item.path || suggestion.raw;
+            if (item.is_folder) {
+              await tauriApi.launchFile(target);
+            } else {
+              await tauriApi.revealInFolder(target);
+            }
             setClipboardSuggestion(null);
+            await hideLauncherAndResetState();
             break;
+          }
           case "url": {
             const browser = resolveBrowserForUrl(suggestion.raw, browserRules);
             if (browser !== "default") {
@@ -1893,7 +1904,6 @@ export function LauncherWindow({ updateInfo }: LauncherWindowProps) {
       }
     },
     [
-      processPastedPath,
       browserRules,
       setQueryFromInput,
       hideLauncherAndResetState,
