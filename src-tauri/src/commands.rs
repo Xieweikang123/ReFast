@@ -3,6 +3,7 @@ pub use recording::*;
 pub mod color_picker;
 pub mod memos;
 pub mod word_records;
+pub use crate::clipboard_toast::{hide_clipboard_toast, show_clipboard_toast};
 
 // 重新导出子模块中的所有命令
 pub use memos::{
@@ -1476,6 +1477,61 @@ pub fn delete_file_history(path: String, app: tauri::AppHandle) -> Result<(), St
     let app_data_dir = get_app_data_dir(&app)?;
     // Delete from open_history instead of file_history
     open_history::delete_open_history(path, &app_data_dir)
+}
+
+/// 搜索结果顶 N 条异步验活：在后台线程检查本地路径是否仍存在。
+/// URL / shell: / ms-settings: / UNC 跳过；不存在的从 open_history 删除并返回已清理列表。
+#[tauri::command]
+pub async fn purge_missing_file_history_paths(
+    paths: Vec<String>,
+    app: tauri::AppHandle,
+) -> Result<Vec<String>, String> {
+    let app_data_dir = get_app_data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::path::Path;
+
+        fn should_skip_existence_check(path: &str) -> bool {
+            let trimmed = path.trim();
+            if trimmed.is_empty() {
+                return true;
+            }
+            let lower = trimmed.to_ascii_lowercase();
+            if lower.starts_with("http://") || lower.starts_with("https://") {
+                return true;
+            }
+            if lower.starts_with("shell:") || lower.starts_with("ms-settings:") {
+                return true;
+            }
+            // UNC 上 exists 可能长时间阻塞
+            if trimmed.starts_with("\\\\") {
+                return true;
+            }
+            false
+        }
+
+        let mut missing_keys = Vec::new();
+        for path in paths {
+            if should_skip_existence_check(&path) {
+                continue;
+            }
+            // exists 用 trim 后路径；删库必须用历史里的原始 key
+            let trimmed = path.trim().trim_end_matches(|c| c == '\\' || c == '/');
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !Path::new(trimmed).exists() {
+                missing_keys.push(path);
+            }
+        }
+
+        if missing_keys.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        open_history::delete_open_history_keys(&missing_keys, &app_data_dir)
+    })
+    .await
+    .map_err(|e| format!("purge_missing_file_history_paths join error: {}", e))?
 }
 
 #[tauri::command]

@@ -1321,6 +1321,7 @@ export function LauncherWindow({ updateInfo }: LauncherWindowProps) {
     query,
     memos,
     apps,
+    queryRef,
     allFileHistoryCacheRef,
     allFileHistoryCacheLoadedRef,
     allAppsCacheRef,

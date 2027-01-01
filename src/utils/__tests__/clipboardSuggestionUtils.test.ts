@@ -4,6 +4,7 @@ import {
   detectMultilineCalcPad,
   extractFilesystemPathCandidates,
   fileUrlToWindowsPath,
+  isClipboardQuickOpenSuggestion,
   resolveClipboardSuggestion,
   looksLikeAbsoluteWindowsPath,
   looksLikeFilesystemPath,
@@ -157,6 +158,28 @@ describe("clipboardSuggestionUtils", () => {
 
     it("普通句子无建议", () => {
       expect(detectClipboardSuggestion({ text: "hello world" })).toBeNull();
+    });
+
+    it("右下角提示只接受路径和链接", () => {
+      expect(
+        isClipboardQuickOpenSuggestion(
+          detectClipboardSuggestion({
+            existingPath: "D:\\project\\re-fast",
+            existingPathIsFolder: true,
+          })
+        )
+      ).toBe(true);
+      expect(
+        isClipboardQuickOpenSuggestion(
+          detectClipboardSuggestion({ text: "https://example.com/a" })
+        )
+      ).toBe(true);
+      expect(
+        isClipboardQuickOpenSuggestion(
+          detectClipboardSuggestion({ text: "{ \"a\": 1 }" })
+        )
+      ).toBe(false);
+      expect(isClipboardQuickOpenSuggestion(null)).toBe(false);
     });
 
     it("路径形态但未确认存在时不提示 path，可落到其它类型", () => {

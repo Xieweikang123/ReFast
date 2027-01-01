@@ -523,7 +523,10 @@ pub mod monitor {
     const CF_DIB: u32 = 8;
 
     /// 启动剪切板监控线程（使用 Windows 消息机制，完全避免冲突）
-    pub fn start_clipboard_monitor(app_data_dir: PathBuf) -> Result<(), String> {
+    pub fn start_clipboard_monitor(
+        app_data_dir: PathBuf,
+        app_handle: tauri::AppHandle,
+    ) -> Result<(), String> {
         thread::spawn(move || {
             // 创建隐藏的消息窗口来接收剪贴板更新通知
             let hwnd = match create_message_window() {
@@ -564,6 +567,21 @@ pub mod monitor {
                         // 的剪贴板访问都会被阻塞；且本线程同时是 LL 键盘钩子链路的一部分，
                         // 卡住会拖慢全局键盘响应（表现为「软件打不开」）。
                         // 因此策略是：快速快照（拷贝字节）→ 立即 CloseClipboard → 再做重处理。
+
+                        // 通知前端：复制了网址/路径时弹出右下角快捷打开。
+                        // 不在本线程做窗口操作，避免卡住剪贴板监听。
+                        {
+                            let app = app_handle.clone();
+                            thread::spawn(move || {
+                                use tauri::Emitter;
+                                if let Err(e) = app.emit("clipboard-changed", ()) {
+                                    eprintln!(
+                                        "[Clipboard Monitor] Failed to emit clipboard-changed: {}",
+                                        e
+                                    );
+                                }
+                            });
+                        }
 
                         // 检查文本内容（OpenClipboard 窗口极短：仅拷贝字符串）
                         if let Ok((content, text_changed)) = snapshot_clipboard_text(&last_text_content) {
@@ -1024,7 +1042,10 @@ pub mod monitor {
 pub mod monitor {
     use std::path::PathBuf;
 
-    pub fn start_clipboard_monitor(_app_data_dir: PathBuf) -> Result<(), String> {
+    pub fn start_clipboard_monitor(
+        _app_data_dir: PathBuf,
+        _app_handle: tauri::AppHandle,
+    ) -> Result<(), String> {
         Err("Clipboard monitor is not yet supported on this platform".to_string())
     }
 }

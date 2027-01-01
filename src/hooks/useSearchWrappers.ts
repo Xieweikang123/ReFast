@@ -20,6 +20,7 @@ export interface UseSearchWrappersOptions {
   apps: AppInfo[];
 
   // Refs
+  queryRef: MutableRefObject<string>;
   allFileHistoryCacheRef: MutableRefObject<FileHistoryItem[]>;
   allFileHistoryCacheLoadedRef: MutableRefObject<boolean>;
   allAppsCacheRef: MutableRefObject<AppInfo[]>;
@@ -60,6 +61,7 @@ export function useSearchWrappers(
     query,
     memos,
     apps,
+    queryRef,
     allFileHistoryCacheRef,
     allFileHistoryCacheLoadedRef,
     allAppsCacheRef,
@@ -123,6 +125,7 @@ export function useSearchWrappers(
     async (searchQuery: string) => {
       await searchFileHistory(searchQuery, {
         currentQuery: query,
+        queryRef,
         updateSearchResults,
         setFilteredFiles,
         allFileHistoryCacheRef,
@@ -131,7 +134,16 @@ export function useSearchWrappers(
         apps,
       });
     },
-    [query, updateSearchResults, setFilteredFiles, allFileHistoryCacheRef, allFileHistoryCacheLoadedRef, extractedFileIconsRef, apps]
+    [
+      query,
+      queryRef,
+      updateSearchResults,
+      setFilteredFiles,
+      allFileHistoryCacheRef,
+      allFileHistoryCacheLoadedRef,
+      extractedFileIconsRef,
+      apps,
+    ]
   );
 
   const handleSearchPlugins = useCallback(

@@ -356,6 +356,32 @@ pub fn delete_open_history(key: String, app_data_dir: &Path) -> Result<(), Strin
     Ok(())
 }
 
+/// 批量删除 open_history 中的 key（一次加锁、一次落盘）。返回实际删掉的 key。
+pub fn delete_open_history_keys(keys: &[String], app_data_dir: &Path) -> Result<Vec<String>, String> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut state = lock_history()?;
+    load_history_into(&mut state, app_data_dir)?;
+
+    let mut removed = Vec::new();
+    for key in keys {
+        if state.remove(key).is_some() {
+            removed.push(key.clone());
+        }
+    }
+
+    if removed.is_empty() {
+        return Ok(removed);
+    }
+
+    let state_clone = state.clone();
+    drop(state);
+    save_history_internal(&state_clone, app_data_dir)?;
+    Ok(removed)
+}
+
 fn maybe_migrate_from_json(
     conn: &mut rusqlite::Connection,
     app_data_dir: &Path,

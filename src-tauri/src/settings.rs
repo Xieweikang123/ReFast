@@ -39,6 +39,18 @@ pub struct Settings {
     /// 文件扩展名（不含点）-> 左键打开方式："default" | "markdown_editor"
     #[serde(default)]
     pub file_open_rules: HashMap<String, String>,
+    /// 复制网址/路径后，右下角弹出快捷打开提示
+    #[serde(default = "default_clipboard_toast_enabled")]
+    pub clipboard_toast_enabled: bool,
+    /// 右下角提示是否包含链接
+    #[serde(default = "default_clipboard_toast_urls")]
+    pub clipboard_toast_urls: bool,
+    /// 右下角提示是否包含本机路径
+    #[serde(default = "default_clipboard_toast_paths")]
+    pub clipboard_toast_paths: bool,
+    /// 右下角提示停留秒数
+    #[serde(default = "default_clipboard_toast_seconds")]
+    pub clipboard_toast_seconds: u32,
 }
 
 fn default_clipboard_max_items() -> u32 {
@@ -55,6 +67,27 @@ fn default_close_on_blur() -> bool {
 
 fn default_auto_check_update() -> bool {
     true
+}
+
+fn default_clipboard_toast_enabled() -> bool {
+    true
+}
+
+fn default_clipboard_toast_urls() -> bool {
+    true
+}
+
+fn default_clipboard_toast_paths() -> bool {
+    true
+}
+
+fn default_clipboard_toast_seconds() -> u32 {
+    6
+}
+
+/// 提示停留时间限制在 2～30 秒
+pub fn clamp_clipboard_toast_seconds(seconds: u32) -> u32 {
+    seconds.clamp(2, 30)
 }
 
 fn default_translation_tab_order() -> Vec<String> {
@@ -80,6 +113,10 @@ impl Default for Settings {
             search_engines: default_search_engines(),
             browser_rules: Vec::new(),
             file_open_rules: HashMap::new(),
+            clipboard_toast_enabled: default_clipboard_toast_enabled(),
+            clipboard_toast_urls: default_clipboard_toast_urls(),
+            clipboard_toast_paths: default_clipboard_toast_paths(),
+            clipboard_toast_seconds: default_clipboard_toast_seconds(),
         }
     }
 }
@@ -174,7 +211,10 @@ pub fn load_settings(app_data_dir: &Path) -> Result<Settings, String> {
 
 pub fn save_settings(app_data_dir: &Path, settings: &Settings) -> Result<(), String> {
     let conn = db::get_connection(app_data_dir)?;
-    save_settings_with_conn(&conn, settings)
+    let mut to_save = settings.clone();
+    to_save.clipboard_toast_seconds =
+        clamp_clipboard_toast_seconds(to_save.clipboard_toast_seconds);
+    save_settings_with_conn(&conn, &to_save)
 }
 
 fn save_settings_with_conn(conn: &rusqlite::Connection, settings: &Settings) -> Result<(), String> {

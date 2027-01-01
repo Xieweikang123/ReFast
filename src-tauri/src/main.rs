@@ -22,6 +22,7 @@ mod shortcuts;
 mod system_folders_search;
 mod window_config;
 mod clipboard;
+mod clipboard_toast;
 mod word_records;
 mod file_watcher;
 mod app_index_watcher;
@@ -686,11 +687,19 @@ fn main() {
                 }
             });
 
+            // 预创建剪贴板提示窗（隐藏），复制网址/路径时右下角弹出
+            if let Err(e) = clipboard_toast::ensure_clipboard_toast_window(app.handle()) {
+                eprintln!("[Main] Failed to create clipboard toast window: {}", e);
+            }
+
             // Start clipboard monitor on Windows
             #[cfg(target_os = "windows")]
             {
                 let app_data_dir_clipboard = app_data_dir.clone();
-                if let Err(e) = clipboard::monitor::start_clipboard_monitor(app_data_dir_clipboard) {
+                if let Err(e) = clipboard::monitor::start_clipboard_monitor(
+                    app_data_dir_clipboard,
+                    app.handle().clone(),
+                ) {
                     eprintln!("[Main] Failed to start clipboard monitor: {}", e);
                 } else {
                     eprintln!("[Main] Clipboard monitor started");
@@ -767,6 +776,7 @@ fn main() {
             delete_shortcut,
             get_all_file_history,
             delete_file_history,
+            purge_missing_file_history_paths,
             update_file_history_name,
             update_open_history_remark,
             get_all_memos,
@@ -857,6 +867,8 @@ fn main() {
             clear_clipboard_history,
             search_clipboard_items,
             show_clipboard_window,
+            show_clipboard_toast,
+            hide_clipboard_toast,
             get_clipboard_image_data,
             copy_image_to_clipboard,
             get_os_type,

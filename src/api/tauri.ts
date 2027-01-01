@@ -160,6 +160,11 @@ export const tauriApi = {
     return invoke("delete_file_history", { path });
   },
 
+  /** 批量检查本地路径；不存在的从 open_history 删除，返回已清理路径列表 */
+  async purgeMissingFileHistoryPaths(paths: string[]): Promise<string[]> {
+    return invoke("purge_missing_file_history_paths", { paths });
+  },
+
   async updateFileHistoryName(path: string, newName: string): Promise<FileHistoryItem> {
     return invoke("update_file_history_name", { path, newName });
   },
@@ -183,6 +188,14 @@ export const tauriApi = {
 
   async getClipboardText(): Promise<string | null> {
     return invoke("get_clipboard_text");
+  },
+
+  async showClipboardToast(): Promise<void> {
+    return invoke("show_clipboard_toast");
+  },
+
+  async hideClipboardToast(): Promise<void> {
+    return invoke("hide_clipboard_toast");
   },
 
   async saveClipboardImage(imageData: Uint8Array, extension: string): Promise<string> {
@@ -625,11 +638,11 @@ export const tauriApi = {
 
 
   // Settings APIs
-  async getSettings(): Promise<{ ollama: { model: string; base_url: string }; startup_enabled?: boolean; result_style?: "compact" | "soft" | "skeuomorphic"; close_on_blur?: boolean; auto_check_update?: boolean; clipboard_max_items?: number; translation_tab_order?: string[]; search_engines?: SearchEngineConfig[]; browser_rules?: BrowserRule[]; file_open_rules?: FileOpenRules }> {
+  async getSettings(): Promise<{ ollama: { model: string; base_url: string }; startup_enabled?: boolean; result_style?: "compact" | "soft" | "skeuomorphic"; close_on_blur?: boolean; auto_check_update?: boolean; clipboard_max_items?: number; clipboard_toast_enabled?: boolean; clipboard_toast_urls?: boolean; clipboard_toast_paths?: boolean; clipboard_toast_seconds?: number; translation_tab_order?: string[]; search_engines?: SearchEngineConfig[]; browser_rules?: BrowserRule[]; file_open_rules?: FileOpenRules }> {
     return invoke("get_settings");
   },
 
-  async saveSettings(settings: { ollama: { model: string; base_url: string }; startup_enabled?: boolean; result_style?: "compact" | "soft" | "skeuomorphic"; close_on_blur?: boolean; clipboard_max_items?: number; translation_tab_order?: string[]; search_engines?: SearchEngineConfig[]; browser_rules?: BrowserRule[]; file_open_rules?: FileOpenRules }): Promise<void> {
+  async saveSettings(settings: { ollama: { model: string; base_url: string }; startup_enabled?: boolean; result_style?: "compact" | "soft" | "skeuomorphic"; close_on_blur?: boolean; clipboard_max_items?: number; clipboard_toast_enabled?: boolean; clipboard_toast_urls?: boolean; clipboard_toast_paths?: boolean; clipboard_toast_seconds?: number; translation_tab_order?: string[]; search_engines?: SearchEngineConfig[]; browser_rules?: BrowserRule[]; file_open_rules?: FileOpenRules }): Promise<void> {
     return invoke("save_settings", { settings });
   },
 

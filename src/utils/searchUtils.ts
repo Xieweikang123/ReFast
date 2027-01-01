@@ -6,6 +6,7 @@
 import type React from "react";
 import type { SearchEngineConfig, AppInfo, FileHistoryItem, MemoItem } from "../types";
 import { containsChinese, isValidIcon, normalizePathForHistory, pathNeedsExtractedIcon } from "./launcherUtils";
+import { scheduleVerifyTopFileHistoryPaths } from "./fileHistoryExistenceUtils";
 import { tauriApi } from "../api/tauri";
 
 /**
@@ -225,6 +226,8 @@ export interface SearchDependencies {
   
   // 当前查询
   currentQuery: string;
+  /** 最新查询（异步验活完成时用来判断是否仍对应当前输入） */
+  queryRef?: React.MutableRefObject<string>;
   
   // 缓存 ref
   allAppsCacheRef: React.MutableRefObject<AppInfo[]>;
@@ -453,8 +456,32 @@ export async function searchApplications(
  */
 export async function searchFileHistory(
   searchQuery: string,
-  deps: Pick<SearchDependencies, 'currentQuery' | 'updateSearchResults' | 'setFilteredFiles' | 'allFileHistoryCacheRef' | 'allFileHistoryCacheLoadedRef' | 'extractedFileIconsRef' | 'apps'>
+  deps: Pick<
+    SearchDependencies,
+    | "currentQuery"
+    | "queryRef"
+    | "updateSearchResults"
+    | "setFilteredFiles"
+    | "allFileHistoryCacheRef"
+    | "allFileHistoryCacheLoadedRef"
+    | "extractedFileIconsRef"
+    | "apps"
+  >
 ): Promise<void> {
+  const scheduleExistenceCheck = (results: FileHistoryItem[]) => {
+    scheduleVerifyTopFileHistoryPaths({
+      results,
+      searchQuery,
+      getCurrentQuery: () => deps.queryRef?.current ?? deps.currentQuery,
+      setFilteredFiles: deps.setFilteredFiles as (
+        value:
+          | FileHistoryItem[]
+          | ((prev: FileHistoryItem[]) => FileHistoryItem[])
+      ) => void,
+      allFileHistoryCacheRef: deps.allFileHistoryCacheRef,
+    });
+  };
+
   try {
     // Don't search if query is empty
     if (!searchQuery || searchQuery.trim() === "") {
@@ -474,6 +501,7 @@ export async function searchFileHistory(
         const results = await tauriApi.searchFileHistory(searchQuery);
         if (deps.currentQuery.trim() === searchQuery.trim()) {
           deps.updateSearchResults(deps.setFilteredFiles, results);
+          scheduleExistenceCheck(results);
         } else {
           deps.updateSearchResults(deps.setFilteredFiles, []);
         }
@@ -489,6 +517,7 @@ export async function searchFileHistory(
     const searchQueryTrimmed = searchQuery.trim();
     if (currentQueryTrimmed === searchQueryTrimmed) {
       deps.updateSearchResults(deps.setFilteredFiles, results);
+      scheduleExistenceCheck(results);
       
       // 检查 filteredFiles 中是否有需要提取图标的文件（.exe/.lnk + shell-associated）
       const filesNeedingIcons = results.filter((file) => pathNeedsExtractedIcon(file.path));

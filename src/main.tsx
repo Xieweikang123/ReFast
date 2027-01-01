@@ -15,6 +15,7 @@ import TranslationApp from "./TranslationApp";
 import { HexConverterApp } from "./HexConverterApp";
 import { ColorPickerApp } from "./ColorPickerApp";
 import ClipboardApp from "./ClipboardApp";
+import ClipboardToastApp from "./ClipboardToastApp";
 import MarkdownEditorApp from "./MarkdownEditorApp";
 import { initializePlugins } from "./plugins";
 import { trackEvent } from "./api/events";
@@ -151,6 +152,13 @@ async function initApp() {
         </StrictMode>
       );
       console.log("[初始化] ClipboardApp 已渲染");
+    } else if (label === "clipboard-toast-window") {
+      ReactDOM.createRoot(root).render(
+        <StrictMode>
+          <ClipboardToastApp />
+        </StrictMode>
+      );
+      console.log("[初始化] ClipboardToastApp 已渲染");
     } else if (label === "markdown-editor-window") {
       ReactDOM.createRoot(root).render(
         <StrictMode>

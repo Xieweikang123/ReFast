@@ -147,6 +147,10 @@ interface SystemSettingsProps {
     close_on_blur?: boolean;
     auto_check_update?: boolean;
     clipboard_max_items?: number;
+    clipboard_toast_enabled?: boolean;
+    clipboard_toast_urls?: boolean;
+    clipboard_toast_paths?: boolean;
+    clipboard_toast_seconds?: number;
     translation_tab_order?: string[];
   };
   onSettingsChange: (settings: any) => void;
@@ -306,6 +310,113 @@ export function SystemSettingsPage({
                 设置快捷键
               </button>
             </div>
+          </div>
+
+          <div className="border-t border-gray-200 pt-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <div className="flex-1">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  复制后右下角提示
+                </label>
+                <p className="text-xs text-gray-500">
+                  复制网址或本机路径时，在屏幕右下角弹出快捷打开（默认开启）
+                </p>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.clipboard_toast_enabled ?? true}
+                  onChange={(e) =>
+                    onSettingsChange({
+                      ...settings,
+                      clipboard_toast_enabled: e.target.checked,
+                    })
+                  }
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+              </label>
+            </div>
+
+            {(settings.clipboard_toast_enabled ?? true) && (
+              <>
+                <div className="flex items-center justify-between pl-1">
+                  <div className="flex-1">
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      提示链接
+                    </label>
+                    <p className="text-xs text-gray-500">复制 http/https 网址时提示</p>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settings.clipboard_toast_urls ?? true}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          clipboard_toast_urls: e.target.checked,
+                        })
+                      }
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between pl-1">
+                  <div className="flex-1">
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      提示路径
+                    </label>
+                    <p className="text-xs text-gray-500">
+                      复制本机存在的文件或文件夹时提示
+                    </p>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settings.clipboard_toast_paths ?? true}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          clipboard_toast_paths: e.target.checked,
+                        })
+                      }
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between pl-1">
+                  <div className="flex-1">
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      提示停留时间
+                    </label>
+                    <p className="text-xs text-gray-500">到时自动消失，范围 2～30 秒</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={2}
+                      max={30}
+                      value={settings.clipboard_toast_seconds ?? 6}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          ...settings,
+                          clipboard_toast_seconds: Math.min(
+                            30,
+                            Math.max(2, Number(e.target.value) || 6)
+                          ),
+                        })
+                      }
+                      className="w-16 px-2 py-1.5 border border-gray-300 rounded-md text-sm text-right focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <span className="text-sm text-gray-500">秒</span>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="border-t border-gray-200 pt-6">

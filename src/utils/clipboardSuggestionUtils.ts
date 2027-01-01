@@ -30,6 +30,13 @@ export interface ClipboardSuggestion {
   isFolder?: boolean;
 }
 
+/** 复制后右下角提示只针对能立刻打开的网址 / 本机路径 */
+export function isClipboardQuickOpenSuggestion(
+  suggestion: ClipboardSuggestion | null | undefined
+): suggestion is ClipboardSuggestion {
+  return suggestion?.kind === "path" || suggestion?.kind === "url";
+}
+
 const JSON_MAX_CHARS = 200_000;
 const HEX_BARE_MIN = 8;
 const HEX_BARE_MAX = 256;

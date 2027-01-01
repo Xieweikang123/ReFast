@@ -54,6 +54,10 @@ interface Settings {
   startup_enabled?: boolean;
   result_style?: "compact" | "soft" | "skeuomorphic";
   close_on_blur?: boolean;
+  clipboard_toast_enabled?: boolean;
+  clipboard_toast_urls?: boolean;
+  clipboard_toast_paths?: boolean;
+  clipboard_toast_seconds?: number;
   search_engines?: Array<{
     prefix: string;
     url: string;
@@ -724,6 +728,10 @@ export function AppCenterContent({
         startup_enabled: startupEnabled,
         result_style: (data.result_style as Settings["result_style"]) || (localStorage.getItem("result-style") as Settings["result_style"]) || "skeuomorphic",
         close_on_blur: data.close_on_blur ?? true,
+        clipboard_toast_enabled: data.clipboard_toast_enabled ?? true,
+        clipboard_toast_urls: data.clipboard_toast_urls ?? true,
+        clipboard_toast_paths: data.clipboard_toast_paths ?? true,
+        clipboard_toast_seconds: data.clipboard_toast_seconds ?? 6,
       });
     } catch (error) {
       console.error("Failed to load settings:", error);
